@@ -1,5 +1,6 @@
 import os
 import argparse
+import json
 import subprocess
 import whisperx
 import gc
@@ -9,6 +10,8 @@ from rich.console import Console
 from dotenv import load_dotenv
 
 from openai import OpenAI
+
+from downloader import add_download_args, collect_inputs, downloaded, is_url
 
 load_dotenv()
 
@@ -163,10 +166,63 @@ def analyze_transcript(text, basename, output_dir):
     console.print(f"💾 [bold green]Analysis saved to:[/bold green] {report_path}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description="🍃 AudioBaked: Transcribe, burn, and analyze audio & video files.")
+def save_source_metadata(meta, output_dir):
+    path = os.path.join(output_dir, "source.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    return path
 
-    parser.add_argument("file", nargs='?', default=None, help="Path to the video or audio file")
+
+def process_file(input_path, args, source_video=None):
+    """Run the transcription pipeline on a local file. Returns the execution dir."""
+    input_basename = os.path.splitext(os.path.basename(input_path))[0]
+    execution_dir = os.path.join(args.output_dir, input_basename)
+    os.makedirs(execution_dir, exist_ok=True)
+
+    if args.extract_audio:
+        input_path = extract_audio(input_path, execution_dir)
+
+    srt_path, txt_path, transcript, basename = transcribe(input_path, args.model, execution_dir)
+
+    if args.export_only:
+        console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
+    elif args.burn and not args.extract_audio:
+        burn_subtitles(source_video or input_path, srt_path, execution_dir)
+
+    if args.analyze:
+        analyze_transcript(transcript, basename, execution_dir)
+
+    return execution_dir
+
+
+def process_url(url, args):
+    """Download a URL to a temp folder, process it, then delete the downloaded media."""
+    # Burning subtitles needs the video; everything else only needs the audio.
+    audio_only = not (args.burn and not args.export_only)
+    with downloaded(
+        url,
+        audio_only=audio_only,
+        cookies_from_browser=args.cookies_from_browser,
+        cookies_file=args.cookies,
+        keep_dir=args.keep_media,
+    ) as (media_path, meta):
+        # Audio-only downloads are already audio: no ffmpeg extraction needed.
+        saved_extract = args.extract_audio
+        if audio_only:
+            args.extract_audio = False
+        try:
+            execution_dir = process_file(media_path, args)
+        finally:
+            args.extract_audio = saved_extract
+        save_source_metadata(meta, execution_dir)
+    return execution_dir
+
+
+def main():
+    parser = argparse.ArgumentParser(description="🍃 AudioBaked: Transcribe, burn, and analyze audio & video files or URLs.")
+
+    parser.add_argument("file", nargs='*', default=None,
+                        help="Path(s) to video/audio files, or URLs (Instagram, YouTube, TikTok...)")
     parser.add_argument("--extract-audio", action="store_true", help="Extract audio from video before processing")
     parser.add_argument("--burn", action="store_true", help="Burn subtitles into the video")
     parser.add_argument("--export-only", action="store_true", help="Only export the transcript (.srt and .txt)")
@@ -174,6 +230,7 @@ def main():
     parser.add_argument("--model", default="medium", help="Whisper model size (tiny, base, small, medium, large)")
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
+    add_download_args(parser)
 
     args = parser.parse_args()
 
@@ -190,31 +247,31 @@ def main():
         analyze_transcript(transcript_text, basename, output_dir)
         return
 
-    if not args.file:
+    inputs = collect_inputs(args.file, args.urls)
+    if not inputs:
         parser.print_help()
-        console.print("\n❌ [red]Error:[/red] You must provide a file path or use the --analyze-transcript option.")
+        console.print("\n❌ [red]Error:[/red] Provide a file path, a URL, --urls, or use the --analyze-transcript option.")
         return
 
-    input_path = args.file
+    failures = []
+    for i, item in enumerate(inputs, 1):
+        if len(inputs) > 1:
+            console.rule(f"[bold]{i}/{len(inputs)}[/bold] {item}")
+        try:
+            if is_url(item):
+                process_url(item, args)
+            elif os.path.isfile(item):
+                process_file(item, args)
+            else:
+                raise FileNotFoundError(f"File not found: {item}")
+        except Exception as e:  # keep going with the rest of the batch
+            failures.append((item, str(e)))
+            console.print(f"❌ [red]Failed:[/red] {item}\n   {e}")
 
-    # Create execution subfolder based on file name
-    input_basename = os.path.splitext(os.path.basename(input_path))[0]
-    execution_dir = os.path.join(args.output_dir, input_basename)
-    os.makedirs(execution_dir, exist_ok=True)
-
-    if args.extract_audio:
-        input_path = extract_audio(input_path, execution_dir)
-
-    srt_path, txt_path, transcript, basename = transcribe(input_path, args.model, execution_dir)
-
-    if args.export_only:
-        console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
-    elif args.burn and not args.extract_audio:
-        burn_subtitles(args.file, srt_path, execution_dir)
-
-    if args.analyze:
-        analyze_transcript(transcript, basename, execution_dir)
-
+    if failures:
+        console.print(f"\n⚠️ [bold yellow]{len(failures)} of {len(inputs)} item(s) failed.[/bold yellow]")
+        if any(is_url(item) for item, _ in failures) and not (args.cookies_from_browser or args.cookies):
+            console.print("💡 Login-gated sites (e.g. Instagram) usually need [bold]--cookies-from-browser chrome[/bold].")
 
 
 if __name__ == "__main__":

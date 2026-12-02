@@ -11,6 +11,7 @@ With its modular CLI interface, you can choose to extract audio, burn subtitles,
 ## ✨ Features
 
 - **🎙️ Broad File Support:** Works seamlessly with `.mp4`, `.mov`, `.mp3`, and other common audio/video formats.
+- **🔗 URL Input:** Pass Instagram, YouTube, TikTok, X, Facebook or Vimeo links (or a `--urls` list file). Media is downloaded with [yt-dlp](https://github.com/yt-dlp/yt-dlp) to a temp folder and **deleted after processing**. Use `--cookies-from-browser chrome` for login-gated content.
 - **🗣️ Speaker Diarization:** Uses WhisperX to identify and label different speakers in the transcript (e.g., `SPEAKER_01`, `SPEAKER_02`).
 - **🎧 Audio Extraction:** Includes a new `--extract-audio` flag to pull the audio from a video file into a separate `.mp3` for faster processing.
 - **🤖 High-Quality Transcription:** Utilizes WhisperX for accurate speech-to-text conversion.
@@ -121,7 +122,11 @@ AudioBaked is controlled via command-line flags, allowing you to specify exactly
 
 | Flag                   | Description                                                            | Default    |
 |------------------------|------------------------------------------------------------------------|------------|
-| `file`                 | (Required) Path to the input video or audio file.                      | N/A        |
+| `file`                 | One or more input files **or URLs**.                                   | N/A        |
+| `--urls`               | Text file with one URL per line (`#` lines are comments).              | Off        |
+| `--cookies-from-browser` | Use your browser session, e.g. `chrome` or `"chrome:Profile 1"` (env: `AUDIOBAKED_COOKIES_FROM_BROWSER`). | Off |
+| `--cookies`            | Netscape `cookies.txt` file (alternative to the flag above).           | Off        |
+| `--keep-media`         | Keep downloaded media in this folder instead of deleting it.           | Off        |
 | `--extract-audio`      | Extract audio from video to an `.mp3` before processing.               | Off        |
 | `--burn`               | Burn subtitles into the video. (Ignored if `--extract-audio` is used). | Off        |
 | `--export-only`        | Only export the transcript files (`.srt`, `.txt`).                     | Off        |
@@ -168,6 +173,26 @@ python main.py my_clip.mp4 --export-only --model small --output-dir ./exports
 python main.py dummy --analyze-transcript ./transcripts/meeting_notes.txt
 ```
 
+**7. Transcribe a reel straight from a URL (media is deleted afterwards):**
+
+```bash
+python main.py "https://www.instagram.com/reel/XXXXXXXX/" --export-only --cookies-from-browser chrome
+```
+
+**8. Batch a list of URLs with the Spanish (Apple Silicon) transcriber:**
+
+```bash
+python transcribe_mlx.py --urls urls.txt --cookies-from-browser chrome
+```
+
+With URL input, each output folder also gets a `source.json` (URL, title, uploader, upload date, duration, description).
+
+> **Cookies notes**
+> - Cookies are read locally by yt-dlp and only sent to the site being downloaded. Never commit `cookies.txt` (it is gitignored).
+> - macOS asks once for Keychain access to decrypt Chrome cookies; allow it.
+> - On Windows, recent Chrome versions block cookie extraction; use `--cookies-from-browser firefox` or export a `cookies.txt` with a browser extension and pass `--cookies cookies.txt`.
+> - Keep batches small for Instagram (it rate-limits automated downloads), and only transcribe content you are allowed to use.
+
 ### 🧾 Output Files
 
 Based on the flags you use, the following files may be created inside an output subfolder:
@@ -185,6 +210,9 @@ Based on the flags you use, the following files may be created inside an output 
 ```
 audiobaked/
 ├── main.py                    # Main executable script
+├── transcribe_mlx.py          # Spanish batch transcription on Apple Silicon (mlx-whisper)
+├── clean_transcripts.py       # Conservative post-pass for transcripts
+├── downloader.py              # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
 ├── requirements.txt           # Python package dependencies
 └── README.md                  # You are here
 ```
