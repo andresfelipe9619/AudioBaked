@@ -211,3 +211,6 @@ output/
 transcript_fixes.json
 *.prompt.txt
 *.clean.txt
+# URL downloads: never commit browser cookies or local URL lists
+cookies*.txt
+urls*.txt
