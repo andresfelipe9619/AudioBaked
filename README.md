@@ -23,7 +23,8 @@ It ships three command-line tools:
 - **🍪 Login-gated content:** Reuse your browser session with `--cookies-from-browser chrome` (or a `cookies.txt` via `--cookies`).
 
 ### Transcription (`main.py`)
-- **🤖 WhisperX:** Batched Whisper transcription followed by forced alignment for accurate timestamps. The spoken language is detected automatically.
+- **🤖 WhisperX:** Batched Whisper transcription followed by forced alignment for accurate timestamps.
+- **🌐 Language:** Detected automatically, or set it with `--language es` (faster, and avoids misdetection on short or noisy clips).
 - **🗣️ Speaker diarization (optional):** With a Hugging Face token, every line is labelled (`SPEAKER_00`, `SPEAKER_01`, …). Without one, diarization is skipped and lines are labelled `SPEAKER_UNKNOWN` — transcription still works.
 - **⚡ GPU when available:** Uses CUDA (`float16`) if present, otherwise CPU (`int8`).
 - **⚙️ Model choice:** `--model tiny|base|small|medium|large…` to trade speed for accuracy.
@@ -40,7 +41,7 @@ It ships three command-line tools:
 
 ### Spanish on Apple Silicon (`transcribe_mlx.py`)
 - **🍎 GPU on Mac:** Runs Whisper large-v3 through [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) on the Apple GPU (WhisperX is CPU-only on macOS).
-- **🇪🇸 Tuned decoding:** Spanish, no conditioning on previous text (prevents repetition loops), temperature fallback.
+- **🇪🇸 Tuned decoding:** Spanish by default (`--language` for others), no conditioning on previous text (prevents repetition loops), temperature fallback.
 - **🧩 Domain vocabulary:** Seed the decoder with names and jargon via `--initial-prompt`, `--initial-prompt-file` or `WHISPER_INITIAL_PROMPT`. Prompts are kept out of the repo.
 - Same URL, batch and cookie options as `main.py`. No diarization.
 
@@ -110,6 +111,9 @@ OPENAI_SYSTEM_PROMPT="You are a project manager. From this transcript extract: s
 # Speaker diarization (main.py)
 HF_TOKEN="hf_..."
 
+# Default spoken language for main.py (same as --language; empty = auto-detect)
+AUDIOBAKED_LANGUAGE="es"
+
 # Default browser for login-gated URLs (same as --cookies-from-browser)
 AUDIOBAKED_COOKIES_FROM_BROWSER="chrome"
 
@@ -122,6 +126,7 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `OPENAI_API_KEY`                  | `main.py`             | Enables GPT analysis. Without it, analysis is skipped with a warning.   |
 | `OPENAI_SYSTEM_PROMPT`            | `main.py`             | Instructions for the analysis. Default: a generic "analyze this" prompt. |
 | `HF_TOKEN`                        | `main.py`             | Enables speaker diarization.                                            |
+| `AUDIOBAKED_LANGUAGE`             | `main.py`             | Default for `--language`. Unset = auto-detect.                          |
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | both transcribers     | Default for `--cookies-from-browser`.                                   |
 | `WHISPER_INITIAL_PROMPT`          | `transcribe_mlx.py`   | Default decoder seed prompt.                                            |
 
@@ -147,6 +152,7 @@ python main.py [FILE_OR_URL ...] [options]
 |--------------------------|---------------------------------------------------------------------------------------------------|------------|
 | `FILE_OR_URL`            | One or more local files and/or URLs.                                                              | —          |
 | `--model`                | Whisper model (`tiny`, `base`, `small`, `medium`, `large`, `large-v2`, `large-v3`, …).            | `medium`   |
+| `--language`             | Spoken language code (`en`, `es`, `pt`, `fr`, …). Skips detection.                                 | auto-detect |
 | `--output-dir`           | Where results go. One subfolder is created per input.                                             | `./output` |
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
@@ -188,6 +194,12 @@ python main.py my_presentation.mov --burn --analyze
 
 ```bash
 python main.py clip1.mp4 clip2.mp4 --export-only --model small --output-dir ./exports
+```
+
+**Force the language (skip auto-detection):**
+
+```bash
+python main.py entrevista.mp4 --language es --export-only
 ```
 
 **Analyze an existing transcript (no media processing):**
@@ -241,11 +253,12 @@ python transcribe_mlx.py [FILE_OR_URL ...] [options]
 |----------------------------|-------------------------------------------------------------------|-----------|
 | `FILE_OR_URL`              | One or more local files and/or URLs.                              | —         |
 | `--output-dir`             | Where results go. One subfolder per input.                        | `output`  |
+| `--language`               | Spoken language code (`es`, `en`, `pt`, …).                       | `es`      |
 | `--initial-prompt`         | Decoder seed prompt with domain vocabulary.                       | env / generic Spanish prompt |
 | `--initial-prompt-file`    | Read the seed prompt from a file (takes precedence).              | —         |
 | `--urls`, `--cookies-from-browser`, `--cookies`, `--keep-media` | Same as in `main.py`.        | —         |
 
-Prompt precedence: `--initial-prompt-file` → `--initial-prompt` → `WHISPER_INITIAL_PROMPT` → built-in generic prompt.
+Prompt precedence: `--initial-prompt-file` → `--initial-prompt` → `WHISPER_INITIAL_PROMPT` → built-in generic Spanish prompt (used only when `--language es`).
 
 ```bash
 python transcribe_mlx.py meeting.m4a --initial-prompt-file prompts/client_x.txt
@@ -312,7 +325,7 @@ AudioBaked/
 - [x] Add `--analyze-transcript` to analyze existing files.
 - [x] Accept URLs (Instagram, YouTube, TikTok, …) as input.
 - [x] Make speaker diarization optional.
-- [ ] Add a command-line flag to specify the transcription language.
+- [x] Add a command-line flag to specify the transcription language (`--language`).
 - [ ] Develop a simple web UI for drag-and-drop transcription.
 - [ ] Chunk long transcripts for deeper GPT analysis (today only the first 8,000 characters are analyzed).
 
