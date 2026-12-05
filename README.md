@@ -1,191 +1,214 @@
 # 🎧 AudioBaked
 
-> Transcribe, analyze, and subtitle your audio & video files with speaker diarization, directly from the command line.
+> Transcribe, analyze, and subtitle your audio & video files (or links) with speaker diarization, directly from the command line.
 
-**AudioBaked** is a powerful and flexible Python tool for automated transcription and intelligent analysis of your media files. It leverages the cutting-edge accuracy of [WhisperX](https://github.com/m-bain/whisperX) to generate speaker-separated transcripts and can optionally use OpenAI's GPT models to provide insightful, structured analysis.
+**AudioBaked** is a Python toolkit for automated transcription and analysis of media files. It uses [WhisperX](https://github.com/m-bain/whisperX) for word-aligned, speaker-separated transcripts, can download media straight from a link with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and can optionally send the transcript to an OpenAI model for a structured analysis.
 
-With its modular CLI interface, you can choose to extract audio, burn subtitles, export transcripts, or run a detailed business analysis with simple flags.
+It ships three command-line tools:
+
+| Script                 | What it does                                                                                       |
+|------------------------|----------------------------------------------------------------------------------------------------|
+| `main.py`              | The main pipeline: WhisperX transcription + diarization, subtitles, burn-in, GPT analysis, URLs.   |
+| `transcribe_mlx.py`    | Batch transcription of Spanish (Latin American) audio on Apple Silicon with Whisper large-v3 (mlx). |
+| `clean_transcripts.py` | A conservative post-pass: apply your own entity fixes and reflow transcripts into paragraphs.     |
 
 ---
 
 ## ✨ Features
 
-- **🎙️ Broad File Support:** Works seamlessly with `.mp4`, `.mov`, `.mp3`, and other common audio/video formats.
-- **🔗 URL Input:** Pass Instagram, YouTube, TikTok, X, Facebook or Vimeo links (or a `--urls` list file). Media is downloaded with [yt-dlp](https://github.com/yt-dlp/yt-dlp) to a temp folder and **deleted after processing**. Use `--cookies-from-browser chrome` for login-gated content.
-- **🗣️ Speaker Diarization:** Uses WhisperX to identify and label different speakers in the transcript (e.g., `SPEAKER_01`, `SPEAKER_02`).
-- **🎧 Audio Extraction:** Includes a new `--extract-audio` flag to pull the audio from a video file into a separate `.mp3` for faster processing.
-- **🤖 High-Quality Transcription:** Utilizes WhisperX for accurate speech-to-text conversion.
-- **🧠 Advanced Business Analysis:** When using the `--analyze` flag, the transcript is sent to a GPT model with a specialized prompt to extract:
-    - **General Notes & Summaries**
-    - **Action Items**
-    - **A Freelancer's To-Do List**
-    - **Estimated Time & Budget**
-- **📄 Analyze Existing Transcripts:** You can analyze any existing `.txt` file using the `--analyze-transcript` flag.
-- **🎬 Multiple Output Modes:**
-    - **`--burn`**: Burn subtitles directly into your original video file using `ffmpeg`.
-    - **`--export-only`**: Save `.srt` and `.txt` transcript files without creating a new video.
-- **⚙️ Flexible & Controllable:**
-    - **`--model`**: Select the Whisper model size (`tiny`, `base`, `small`, `medium`, `large`) to balance speed and accuracy.
-    - **`--output-dir`**: Specify a custom directory for all output files. Subdirectories are created per file.
+### Input
+- **🎙️ Local files:** Any audio/video format `ffmpeg` can read (`.mp4`, `.mov`, `.mkv`, `.mp3`, `.wav`, `.m4a`, …).
+- **🔗 URLs:** Instagram, YouTube, TikTok, X/Twitter, Facebook, Vimeo and anything else yt-dlp supports. Media is downloaded to a temporary folder and **deleted after processing** (keep it with `--keep-media DIR`).
+- **📋 Batches:** Pass several files and/or URLs at once, or a `--urls` list file. A failing item does not stop the batch; a summary of failures is printed at the end.
+- **🍪 Login-gated content:** Reuse your browser session with `--cookies-from-browser chrome` (or a `cookies.txt` via `--cookies`).
+
+### Transcription (`main.py`)
+- **🤖 WhisperX:** Batched Whisper transcription followed by forced alignment for accurate timestamps. The spoken language is detected automatically.
+- **🗣️ Speaker diarization (optional):** With a Hugging Face token, every line is labelled (`SPEAKER_00`, `SPEAKER_01`, …). Without one, diarization is skipped and lines are labelled `SPEAKER_UNKNOWN` — transcription still works.
+- **⚡ GPU when available:** Uses CUDA (`float16`) if present, otherwise CPU (`int8`).
+- **⚙️ Model choice:** `--model tiny|base|small|medium|large…` to trade speed for accuracy.
+
+### Outputs
+- **📄 `.srt` and `.txt`** transcripts with speaker labels, in one subfolder per input.
+- **🎧 Audio extraction:** `--extract-audio` pulls the audio track into an `.mp3` before transcribing.
+- **🔥 Burned-in subtitles:** `--burn` renders a `_subtitled.mp4` copy of the video with `ffmpeg`.
+- **🧾 Source metadata:** For URL inputs, a `source.json` (URL, title, uploader, upload date, duration, description) is saved next to the transcript.
+
+### Analysis
+- **🧠 GPT analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini`) and saves the answer as `<name>_analysis.md`. What the analysis contains is driven by your system prompt (`OPENAI_SYSTEM_PROMPT`) — e.g. summaries, action items, a to-do list, time and budget estimates.
+- **📄 Analyze existing transcripts:** `--analyze-transcript path/to/file.txt` skips transcription and analyzes a transcript you already have.
+
+### Spanish on Apple Silicon (`transcribe_mlx.py`)
+- **🍎 GPU on Mac:** Runs Whisper large-v3 through [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) on the Apple GPU (WhisperX is CPU-only on macOS).
+- **🇪🇸 Tuned decoding:** Spanish, no conditioning on previous text (prevents repetition loops), temperature fallback.
+- **🧩 Domain vocabulary:** Seed the decoder with names and jargon via `--initial-prompt`, `--initial-prompt-file` or `WHISPER_INITIAL_PROMPT`. Prompts are kept out of the repo.
+- Same URL, batch and cookie options as `main.py`. No diarization.
+
+### Cleanup (`clean_transcripts.py`)
+- **🩹 Entity fixes:** Applies regex replacements from a local, gitignored `transcript_fixes.json`.
+- **📐 Reflow:** Joins mlx-whisper's short segments into readable paragraphs (~4 sentences each).
+- Writes `<name>.clean.txt` next to each input and leaves the original untouched.
 
 ---
 
 ## 🧱 Requirements
 
 - Python 3.9 or higher
-- `ffmpeg` installed and available in your system's PATH
-- An OpenAI API key (only required for the `--analyze` feature)
-- A Hugging Face User Access Token (for speaker diarization)
+- `ffmpeg` installed and available in your `PATH`
+- An OpenAI API key — only for `--analyze` / `--analyze-transcript`
+- A Hugging Face access token — only for speaker diarization
+- Apple Silicon Mac — only for `transcribe_mlx.py`
 
 ---
 
 ## 🔧 Installation
 
-**1. Clone the Repository**
-
-First, clone this repository to your local machine and navigate into the directory.
+**1. Clone the repository**
 
 ```bash
-git clone https://github.com/yourusername/audiobaked.git
-cd audiobaked
+git clone https://github.com/andresfelipe9619/AudioBaked.git
+cd AudioBaked
 ```
 
-**2. Set Up a Virtual Environment (Recommended)**
+**2. Create a virtual environment (recommended)**
 
-Using a virtual environment prevents conflicts with other Python projects.
-
-* **macOS/Linux:**
+* macOS/Linux:
   ```bash
   python -m venv .venv
   source .venv/bin/activate
   ```
 
-* **Windows:**
+* Windows:
   ```bash
   python -m venv .venv
   .venv\Scripts\activate
   ```
 
-**3. Install Dependencies**
-
-Install the required Python libraries from the `requirements.txt` file.
+**3. Install dependencies**
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Alternatively, you can install the packages manually:
-
-```bash
-pip install openai python-dotenv rich torch whisperx
-```
+> `mlx-whisper` is only needed for `transcribe_mlx.py` and only installs on Apple Silicon. On other machines, remove it from `requirements.txt` or install the rest by hand:
+>
+> ```bash
+> pip install python-dotenv openai rich torch torchaudio pyannote.audio yt-dlp git+https://github.com/m-bain/whisperx.git
+> ```
 
 ---
 
 ## ⚙️ Configuration
 
-**🔐 Environment Variables**
-
-To use the analysis and diarization features, you must set your API keys as environment variables.
-
-Create a `.env` file in the project's root directory and add your keys:
+Create a `.env` file in the project root (it is gitignored). Every variable is optional; set only what you use.
 
 ```
-OPENAI_API_KEY="sk-xxxxxx..."
-HF_TOKEN="your_hugging_face_token"
+# OpenAI analysis (--analyze, --analyze-transcript)
+OPENAI_API_KEY="sk-..."
+OPENAI_SYSTEM_PROMPT="You are a project manager. From this transcript extract: summary, action items, a to-do list, and a time & budget estimate."
+
+# Speaker diarization (main.py)
+HF_TOKEN="hf_..."
+
+# Default browser for login-gated URLs (same as --cookies-from-browser)
+AUDIOBAKED_COOKIES_FROM_BROWSER="chrome"
+
+# Decoder seed prompt for transcribe_mlx.py (names, jargon, register)
+WHISPER_INITIAL_PROMPT="Reunión con ..."
 ```
 
-- **OpenAI:** Required for the `--analyze` feature.
-- **Hugging Face:** Required for speaker diarization. You can get a token from [hf.co/settings/tokens](https://hf.co/settings/tokens). You will also need to accept the user conditions for the [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) model.
+| Variable                          | Used by               | Purpose                                                                 |
+|-----------------------------------|-----------------------|-------------------------------------------------------------------------|
+| `OPENAI_API_KEY`                  | `main.py`             | Enables GPT analysis. Without it, analysis is skipped with a warning.   |
+| `OPENAI_SYSTEM_PROMPT`            | `main.py`             | Instructions for the analysis. Default: a generic "analyze this" prompt. |
+| `HF_TOKEN`                        | `main.py`             | Enables speaker diarization.                                            |
+| `AUDIOBAKED_COOKIES_FROM_BROWSER` | both transcribers     | Default for `--cookies-from-browser`.                                   |
+| `WHISPER_INITIAL_PROMPT`          | `transcribe_mlx.py`   | Default decoder seed prompt.                                            |
 
+**Diarization setup:** create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) and [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1).
 
-You can also optionally override the system prompt used for GPT analysis:
-
-```
-OPENAI_SYSTEM_PROMPT="Your custom analysis instructions here."
-```
-
-Alternatively, you can export the variable directly in your terminal session before running the script:
+You can also export variables in your shell instead of using `.env`:
 
 ```bash
-export OPENAI_API_KEY="sk-xxxxxx..."
-export HF_TOKEN="your_hugging_face_token"
+export OPENAI_API_KEY="sk-..."
 ```
 
 ---
 
-## 🚀 Usage
+## 🚀 Usage — `main.py`
 
-AudioBaked is controlled via command-line flags, allowing you to specify exactly what tasks to perform.
+```bash
+python main.py [FILE_OR_URL ...] [options]
+```
 
-### Command-Line Arguments
+### Options
 
-| Flag                   | Description                                                            | Default    |
-|------------------------|------------------------------------------------------------------------|------------|
-| `file`                 | One or more input files **or URLs**.                                   | N/A        |
-| `--urls`               | Text file with one URL per line (`#` lines are comments).              | Off        |
-| `--cookies-from-browser` | Use your browser session, e.g. `chrome` or `"chrome:Profile 1"` (env: `AUDIOBAKED_COOKIES_FROM_BROWSER`). | Off |
-| `--cookies`            | Netscape `cookies.txt` file (alternative to the flag above).           | Off        |
-| `--keep-media`         | Keep downloaded media in this folder instead of deleting it.           | Off        |
-| `--extract-audio`      | Extract audio from video to an `.mp3` before processing.               | Off        |
-| `--burn`               | Burn subtitles into the video. (Ignored if `--extract-audio` is used). | Off        |
-| `--export-only`        | Only export the transcript files (`.srt`, `.txt`).                     | Off        |
-| `--analyze`            | Send transcript to OpenAI for detailed business analysis.              | Off        |
-| `--model`              | The Whisper model to use (`tiny`, `base`, `small`, `medium`, `large`). | `medium`   |
-| `--output-dir`         | The directory where output files will be saved.                        | `./output` |
-| `--analyze-transcript` | Analyze a `.txt` transcript file directly (skips transcription step).  | Off        |
+| Flag                     | Description                                                                                       | Default    |
+|--------------------------|---------------------------------------------------------------------------------------------------|------------|
+| `FILE_OR_URL`            | One or more local files and/or URLs.                                                              | —          |
+| `--model`                | Whisper model (`tiny`, `base`, `small`, `medium`, `large`, `large-v2`, `large-v3`, …).            | `medium`   |
+| `--output-dir`           | Where results go. One subfolder is created per input.                                             | `./output` |
+| `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
+| `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
+| `--export-only`          | Only write the transcript files (`.srt`, `.txt`); never render video.                             | Off        |
+| `--analyze`              | Send the transcript to OpenAI and save `<name>_analysis.md`.                                      | Off        |
+| `--analyze-transcript`   | Analyze an existing `.txt` transcript instead of transcribing. The report is saved next to it.    | —          |
+| `--urls`                 | Text file with one URL per line (blank lines and `#` comments ignored).                           | —          |
+| `--cookies-from-browser` | Browser session for login-gated sites, e.g. `chrome`, `firefox`, `"chrome:Profile 1"`.            | env / Off  |
+| `--cookies`              | Netscape `cookies.txt` file (alternative to `--cookies-from-browser`).                            | —          |
+| `--keep-media`           | Save downloaded media to this folder instead of deleting it.                                      | Off        |
 
 ### Examples
 
-**1. Transcribe a video and burn subtitles:**
+**Transcribe a video and burn subtitles:**
 
 ```bash
 python main.py my_video.mp4 --burn
 ```
 
-**2. Extract audio from a video, then generate transcripts and a business analysis:**
+**Extract audio, transcribe, and analyze a client call:**
 
 ```bash
 python main.py my_client_call.mp4 --extract-audio --analyze
 ```
 
-**3. Export transcript files for an audio podcast (no video output):**
+**Transcript files only for a podcast:**
 
 ```bash
 python main.py my_podcast.mp3 --export-only
 ```
 
-**4. Do everything: burn subtitles and get an analysis from a video file:**
+**Burn subtitles and analyze:**
 
 ```bash
 python main.py my_presentation.mov --burn --analyze
 ```
 
-**5. Use a smaller model for speed and save to a specific folder:**
+**Faster model, custom output folder, several files:**
 
 ```bash
-python main.py my_clip.mp4 --export-only --model small --output-dir ./exports
+python main.py clip1.mp4 clip2.mp4 --export-only --model small --output-dir ./exports
 ```
 
-**6. Analyze an existing transcript file only (no media processing):**
+**Analyze an existing transcript (no media processing):**
 
 ```bash
-python main.py dummy --analyze-transcript ./transcripts/meeting_notes.txt
+python main.py --analyze-transcript ./output/meeting/meeting.txt
 ```
 
-**7. Transcribe a reel straight from a URL (media is deleted afterwards):**
+**Transcribe a reel straight from a URL (media deleted afterwards):**
 
 ```bash
 python main.py "https://www.instagram.com/reel/XXXXXXXX/" --export-only --cookies-from-browser chrome
 ```
 
-**8. Batch a list of URLs with the Spanish (Apple Silicon) transcriber:**
+**Batch a list of URLs and keep the downloads:**
 
 ```bash
-python transcribe_mlx.py --urls urls.txt --cookies-from-browser chrome
+python main.py --urls urls.txt --export-only --keep-media ./media
 ```
 
-With URL input, each output folder also gets a `source.json` (URL, title, uploader, upload date, duration, description).
+When a URL is processed, only the audio is downloaded unless `--burn` needs the video.
 
 > **Cookies notes**
 > - Cookies are read locally by yt-dlp and only sent to the site being downloaded. Never commit `cookies.txt` (it is gitignored).
@@ -193,47 +216,105 @@ With URL input, each output folder also gets a `source.json` (URL, title, upload
 > - On Windows, recent Chrome versions block cookie extraction; use `--cookies-from-browser firefox` or export a `cookies.txt` with a browser extension and pass `--cookies cookies.txt`.
 > - Keep batches small for Instagram (it rate-limits automated downloads), and only transcribe content you are allowed to use.
 
-### 🧾 Output Files
+### 🧾 Output files
 
-Based on the flags you use, the following files may be created inside an output subfolder:
+Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 
-- `yourfile.mp3`: The extracted audio file (created with `--extract-audio`).
-- `yourfile.srt`: A standard subtitle file with speaker labels.
-- `yourfile.txt`: A plain text version of the transcript with speaker labels.
-- `yourfile_subtitled.mp4`: The final video with burned-in subtitles (created with `--burn`).
-- `yourfile_analysis.md`: Markdown report from GPT (created with `--analyze`).
+| File                       | Created when                                    |
+|----------------------------|-------------------------------------------------|
+| `<name>.srt`               | Always — subtitles with speaker labels.         |
+| `<name>.txt`               | Always — one `SPEAKER: text` line per segment.  |
+| `<name>.mp3`               | `--extract-audio`                               |
+| `<name>_subtitled.mp4`     | `--burn`                                        |
+| `<name>_analysis.md`       | `--analyze`                                     |
+| `source.json`              | The input was a URL.                            |
+
+---
+
+## 🍎 Usage — `transcribe_mlx.py` (Spanish, Apple Silicon)
+
+```bash
+python transcribe_mlx.py [FILE_OR_URL ...] [options]
+```
+
+| Flag                       | Description                                                       | Default   |
+|----------------------------|-------------------------------------------------------------------|-----------|
+| `FILE_OR_URL`              | One or more local files and/or URLs.                              | —         |
+| `--output-dir`             | Where results go. One subfolder per input.                        | `output`  |
+| `--initial-prompt`         | Decoder seed prompt with domain vocabulary.                       | env / generic Spanish prompt |
+| `--initial-prompt-file`    | Read the seed prompt from a file (takes precedence).              | —         |
+| `--urls`, `--cookies-from-browser`, `--cookies`, `--keep-media` | Same as in `main.py`.        | —         |
+
+Prompt precedence: `--initial-prompt-file` → `--initial-prompt` → `WHISPER_INITIAL_PROMPT` → built-in generic prompt.
+
+```bash
+python transcribe_mlx.py meeting.m4a --initial-prompt-file prompts/client_x.txt
+python transcribe_mlx.py --urls urls.txt --cookies-from-browser chrome
+```
+
+Writes `<name>.txt` and `<name>.srt` (plus `source.json` for URLs) to `<output-dir>/<name>/`.
+
+---
+
+## 🩹 Usage — `clean_transcripts.py`
+
+```bash
+python clean_transcripts.py output/*/*.txt [--fixes transcript_fixes.json]
+```
+
+`transcript_fixes.json` (gitignored, project-specific) is a list of regex corrections, applied case-insensitively:
+
+```json
+[
+  {"pattern": "\\bacme corp\\b", "replacement": "ACME Corp", "why": "client name"},
+  {"pattern": "\\bsuper base\\b", "replacement": "Supabase", "why": "tool name"}
+]
+```
+
+For each input it writes `<name>.clean.txt` and prints how many substitution sites were found. Without a fixes file it only reflows the text.
+
+A typical Spanish workflow:
+
+```bash
+python transcribe_mlx.py meeting.m4a
+python clean_transcripts.py output/meeting/meeting.txt
+python main.py --analyze-transcript output/meeting/meeting.clean.txt
+```
 
 ---
 
 ## 📦 Project Structure
 
 ```
-audiobaked/
-├── main.py                    # Main executable script
-├── transcribe_mlx.py          # Spanish batch transcription on Apple Silicon (mlx-whisper)
-├── clean_transcripts.py       # Conservative post-pass for transcripts
-├── downloader.py              # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
-├── requirements.txt           # Python package dependencies
-└── README.md                  # You are here
+AudioBaked/
+├── main.py               # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
+├── transcribe_mlx.py     # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
+├── clean_transcripts.py  # Entity fixes + paragraph reflow for transcripts
+├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
+├── requirements.txt      # Python dependencies
+└── README.md             # You are here
 ```
 
 ---
 
 ## 💡 Tips & Notes
 
-- **GPU Acceleration:** For significantly faster processing, ensure you have a CUDA-compatible GPU and the necessary drivers installed. This will enable GPU acceleration for WhisperX.
-- **Processing Time:** Transcribing long videos can be time-consuming, especially with larger models. Using `--extract-audio` can speed up this step.
-- **Windows Paths:** If you encounter issues with file paths on Windows, try enclosing the path in double quotes.
+- **GPU acceleration:** With a CUDA GPU and drivers, WhisperX runs much faster. On Apple Silicon, use `transcribe_mlx.py` for GPU speed.
+- **Processing time:** Larger models are slower but more accurate. `--extract-audio` avoids decoding video during transcription.
+- **Long transcripts:** `--analyze` currently sends only the first 8,000 characters of the transcript to the model.
+- **Windows paths:** Wrap paths with spaces in double quotes.
 
 ---
 
 ## 💬 Future Ideas
 
-- [x] Implement transcript chunking for deeper GPT analysis of long files.
-- [x] Provide an option to save the GPT analysis to a Markdown file.
+- [x] Save the GPT analysis to a Markdown file.
 - [x] Add `--analyze-transcript` to analyze existing files.
-- [ ] Develop a simple web UI for easy drag-and-drop functionality.
+- [x] Accept URLs (Instagram, YouTube, TikTok, …) as input.
+- [x] Make speaker diarization optional.
 - [ ] Add a command-line flag to specify the transcription language.
+- [ ] Develop a simple web UI for drag-and-drop transcription.
+- [ ] Chunk long transcripts for deeper GPT analysis (today only the first 8,000 characters are analyzed).
 
 ---
 
