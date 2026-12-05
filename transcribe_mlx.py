@@ -1,5 +1,7 @@
 """Batch transcription tuned for Latin American Spanish meetings.
 
+Spanish is the default; pass --language (e.g. en, pt) for other languages.
+
 Runs Whisper large-v3 on Apple Silicon via mlx-whisper (uses the GPU, unlike
 WhisperX which is CPU-only on macOS). Writes a plain .txt and an .srt per input.
 
@@ -46,12 +48,14 @@ def resolve_initial_prompt(args):
             return f.read().strip()
     if args.initial_prompt:
         return args.initial_prompt
-    return os.getenv("WHISPER_INITIAL_PROMPT", DEFAULT_INITIAL_PROMPT)
+    # The built-in fallback is Spanish; don't seed other languages with it.
+    default = DEFAULT_INITIAL_PROMPT if args.language == "es" else None
+    return os.getenv("WHISPER_INITIAL_PROMPT", default)
 
 
-def build_decode_kwargs(initial_prompt):
+def build_decode_kwargs(initial_prompt, language="es"):
     return dict(
-        language="es",
+        language=language,
         task="transcribe",
         initial_prompt=initial_prompt,
         condition_on_previous_text=False,      # stops accent-driven repetition loops
@@ -76,7 +80,7 @@ def transcribe(path, output_dir, decode_kwargs):
     exec_dir = os.path.join(output_dir, basename)
     os.makedirs(exec_dir, exist_ok=True)
 
-    console.print(f"🎤 [bold cyan]{basename}[/bold cyan] — large-v3 (mlx)...")
+    console.print(f"🎤 [bold cyan]{basename}[/bold cyan] — large-v3 (mlx, {decode_kwargs['language']})...")
     result = mlx_whisper.transcribe(
         path, path_or_hf_repo=MODEL, verbose=False, **decode_kwargs
     )
@@ -112,6 +116,8 @@ def main():
     parser = argparse.ArgumentParser(description="Latin American Spanish batch transcription (mlx-whisper large-v3)")
     parser.add_argument("files", nargs="*", help="audio/video files or URLs (Instagram, YouTube, TikTok...)")
     parser.add_argument("--output-dir", default="output")
+    parser.add_argument("--language", default="es",
+                        help="spoken language code, e.g. es, en, pt (default: es)")
     parser.add_argument("--initial-prompt", help="decoder seed prompt with domain vocabulary")
     parser.add_argument("--initial-prompt-file", help="file to read the seed prompt from")
     add_download_args(parser)
@@ -121,7 +127,7 @@ def main():
     if not inputs:
         parser.error("provide at least one file or URL, or --urls")
 
-    decode_kwargs = build_decode_kwargs(resolve_initial_prompt(args))
+    decode_kwargs = build_decode_kwargs(resolve_initial_prompt(args), args.language)
 
     for item in inputs:
         if is_url(item):
