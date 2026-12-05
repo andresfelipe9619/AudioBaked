@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AudioBaked</title>
+<style>
+  :root {
+    --bg: #faf7f2; --panel: #ffffff; --ink: #2b2520; --muted: #7a6f66; --line: #e8e1d8;
+    --accent: #c8632b; --accent-ink: #ffffff; --ok: #2f7d4f; --bad: #b3362d; --run: #b07a12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1815; --panel: #24201c; --ink: #f1ebe4; --muted: #a99d92; --line: #3a332d; --accent: #e07a3f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  .sub { margin: 0 0 24px; color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 36px 16px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+  #drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  #drop strong { color: var(--accent); }
+  #picked { margin: 10px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+  #picked li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  #picked button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
+  label.block { display: block; margin: 16px 0 6px; font-weight: 600; font-size: 14px; }
+  textarea, select, input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  textarea { min-height: 64px; resize: vertical; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-top: 16px; }
+  .row > div { flex: 1 1 160px; }
+  .row label.block { margin-top: 0; }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 10px 20px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  #error { color: var(--bad); margin-top: 12px; min-height: 1em; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .job { border-top: 1px solid var(--line); padding: 12px 0; }
+  .job:first-of-type { border-top: 0; }
+  .job-head { display: flex; gap: 10px; align-items: center; }
+  .job-src { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+  .queued { color: var(--muted); } .running { color: var(--run); } .done { color: var(--ok); } .failed { color: var(--bad); }
+  .meta { color: var(--muted); font-size: 13px; }
+  .files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .files a { font-size: 13px; color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+  .files a:hover { border-color: var(--accent); }
+  pre { white-space: pre-wrap; word-wrap: break-word; max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 13px; margin: 10px 0 0; }
+  .empty { color: var(--muted); }
+  .warn { font-size: 13px; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🍃 AudioBaked</h1>
+  <p class="sub">Drop audio or video, or paste links. Get speaker-labelled transcripts, subtitles and an optional AI analysis.</p>
+
+  <form class="panel" id="form">
+    <div id="drop" tabindex="0" role="button" aria-label="Choose files">
+      <div>🎧 <strong>Drop files here</strong> or click to choose</div>
+      <div class="hint">.mp4 .mov .mkv .mp3 .wav .m4a …</div>
+      <input type="file" id="file-input" multiple accept="audio/*,video/*" hidden>
+    </div>
+    <ul id="picked"></ul>
+
+    <label class="block" for="urls">…or links, one per line</label>
+    <textarea id="urls" name="urls" placeholder="https://www.youtube.com/watch?v=…"></textarea>
+
+    <div class="row">
+      <div>
+        <label class="block" for="model">Model</label>
+        <select id="model" name="model">
+          {% for m in models %}<option value="{{ m }}" {% if m == 'medium' %}selected{% endif %}>{{ m }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block" for="language">Language</label>
+        <input type="text" id="language" name="language" value="{{ default_language }}" placeholder="auto-detect (e.g. en, es)" maxlength="3">
+      </div>
+      <div>
+        <label class="check"><input type="checkbox" name="analyze" value="1" {% if not has_openai %}disabled{% endif %}> AI analysis</label>
+        <label class="check"><input type="checkbox" name="burn" value="1"> Burn subtitles into video</label>
+      </div>
+      <div style="flex:0 0 auto"><button class="primary" id="start" type="submit">Bake it</button></div>
+    </div>
+    {% if not has_openai %}<div class="warn">AI analysis needs <code>OPENAI_API_KEY</code> in your <code>.env</code>.</div>{% endif %}
+    {% if not has_hf %}<div class="warn">No <code>HF_TOKEN</code>: transcripts won't be split by speaker.</div>{% endif %}
+    <div id="error" role="alert"></div>
+  </form>
+
+  <section class="panel">
+    <h2>Jobs</h2>
+    <div id="jobs"><p class="empty">Nothing yet. Jobs run one at a time.</p></div>
+  </section>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+const drop = $("#drop"), input = $("#file-input"), picked = $("#picked"), errorBox = $("#error");
+let files = [];
+let openPreview = {};   // job id -> file name being previewed
+let pollTimer = null;
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  for (const c of children) if (c != null) node.append(c);
+  return node;
+}
+
+function renderPicked() {
+  picked.replaceChildren(...files.map((f, i) =>
+    el("li", {}, el("span", { textContent: `${f.name} (${(f.size / 1048576).toFixed(1)} MB)` }),
+      el("button", { type: "button", textContent: "×", title: "Remove", onclick: () => { files.splice(i, 1); renderPicked(); } }))));
+}
+
+function addFiles(list) { files.push(...list); renderPicked(); }
+
+drop.addEventListener("click", () => input.click());
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
+input.addEventListener("change", () => { addFiles(input.files); input.value = ""; });
+["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+
+$("#form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  errorBox.textContent = "";
+  const data = new FormData(e.target);
+  files.forEach((f) => data.append("files", f));
+  const button = $("#start");
+  button.disabled = true;
+  button.textContent = files.length ? "Uploading…" : "Starting…";
+  try {
+    const res = await fetch("/api/jobs", { method: "POST", body: data });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+    files = []; renderPicked(); $("#urls").value = "";
+    refresh();
+  } catch (err) {
+    errorBox.textContent = err.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Bake it";
+  }
+});
+
+function elapsed(job) {
+  if (!job.started_at) return "";
+  const end = job.finished_at || Date.now() / 1000;
+  const s = Math.round(end - job.started_at);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+async function togglePreview(job, name, pre) {
+  if (openPreview[job.id] === name) { delete openPreview[job.id]; pre.hidden = true; return; }
+  openPreview[job.id] = name;
+  pre.hidden = false;
+  pre.textContent = "Loading…";
+  const res = await fetch(`/api/jobs/${job.id}/preview/${encodeURIComponent(name)}`);
+  const body = await res.json();
+  pre.textContent = res.ok ? body.text + (body.truncated ? "\n\n… (truncated, download for the full file)" : "") : body.error;
+}
+
+const PREVIEWABLE = /\.(txt|md|srt|json)$/i;
+
+function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(" — "); }
+
+function renderJob(job) {
+  const opts = [job.options.model, job.options.language || "auto", job.options.analyze && "analysis", job.options.burn && "burn"].filter(Boolean).join(" · ");
+  const head = el("div", { className: "job-head" },
+    el("span", { className: "job-src", textContent: job.source, title: job.source }),
+    el("span", { className: `chip ${job.status}`, textContent: job.status }));
+  const meta = el("div", { className: "meta", textContent: metaText(job, opts) });
+  meta.dataset.opts = opts;
+  const node = el("div", { className: "job" }, head, meta);
+  node.dataset.id = job.id;
+  if (job.status === "failed") node.append(el("div", { className: "meta failed", textContent: job.error }));
+  if (job.status === "done") {
+    const pre = el("pre", { hidden: true });
+    const links = job.files.map((name) => {
+      const url = `/api/jobs/${job.id}/files/${encodeURIComponent(name)}`;
+      if (PREVIEWABLE.test(name)) {
+        return el("a", { href: url, textContent: `👁 ${name}`, title: "Preview (shift-click to download)",
+          onclick: (e) => { if (e.shiftKey) { e.preventDefault(); location.href = url + "?download=1"; return; } e.preventDefault(); togglePreview(job, name, pre); } });
+      }
+      return el("a", { href: url + "?download=1", textContent: `⬇ ${name}` });
+    });
+    node.append(el("div", { className: "files" }, ...links), pre);
+  }
+  return node;
+}
+
+let lastSnapshot = "";
+async function refresh() {
+  clearTimeout(pollTimer);
+  try {
+    const jobs = await (await fetch("/api/jobs")).json();
+    // Re-render only when a job appears or changes state, so open previews stay open.
+    const snapshot = JSON.stringify(jobs.map((j) => [j.id, j.status]));
+    if (snapshot !== lastSnapshot) {
+      lastSnapshot = snapshot;
+      openPreview = {};
+      $("#jobs").replaceChildren(...(jobs.length ? jobs.map(renderJob) : [el("p", { className: "empty", textContent: "Nothing yet. Jobs run one at a time." })]));
+    } else {
+      for (const j of jobs.filter((j) => j.status === "running")) {
+        const meta = document.querySelector(`.job[data-id="${j.id}"] .meta`);
+        if (meta) meta.textContent = metaText(j, meta.dataset.opts);
+      }
+    }
+    if (jobs.some((j) => j.status === "queued" || j.status === "running")) pollTimer = setTimeout(refresh, 2000);
+  } catch {
+    pollTimer = setTimeout(refresh, 5000);
+  }
+}
+refresh();
+</script>
+</body>
+</html>
