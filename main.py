@@ -51,8 +51,9 @@ def extract_audio(video_path, output_dir):
     return audio_path
 
 
-def transcribe(file_path, model_size, output_dir):
-    console.print(f"🎤 [bold cyan]Transcribing with WhisperX ({model_size})...[/bold cyan]")
+def transcribe(file_path, model_size, output_dir, language=None):
+    lang_label = language or "auto-detect"
+    console.print(f"🎤 [bold cyan]Transcribing with WhisperX ({model_size}, language: {lang_label})...[/bold cyan]")
 
     if not HF_TOKEN:
         console.print("""
@@ -70,9 +71,12 @@ def transcribe(file_path, model_size, output_dir):
     compute_type = "float16" if torch.cuda.is_available() else "int8"
     
     # 1. Transcribe with original whisper (batched)
-    model = whisperx.load_model(model_size, device, compute_type=compute_type)
+    # Passing a language skips detection (faster, and avoids misdetection on short clips).
+    model = whisperx.load_model(model_size, device, compute_type=compute_type, language=language)
     audio = whisperx.load_audio(file_path)
-    result = model.transcribe(audio, batch_size=16)
+    result = model.transcribe(audio, batch_size=16, language=language)
+    if not language:
+        console.print(f"🌐 [dim]Detected language:[/dim] {result['language']}")
     
     # Clean up model
     gc.collect()
@@ -182,7 +186,7 @@ def process_file(input_path, args, source_video=None):
     if args.extract_audio:
         input_path = extract_audio(input_path, execution_dir)
 
-    srt_path, txt_path, transcript, basename = transcribe(input_path, args.model, execution_dir)
+    srt_path, txt_path, transcript, basename = transcribe(input_path, args.model, execution_dir, args.language)
 
     if args.export_only:
         console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
@@ -228,6 +232,8 @@ def main():
     parser.add_argument("--export-only", action="store_true", help="Only export the transcript (.srt and .txt)")
     parser.add_argument("--analyze", action="store_true", help="Send transcript to OpenAI for analysis")
     parser.add_argument("--model", default="medium", help="Whisper model size (tiny, base, small, medium, large)")
+    parser.add_argument("--language", default=os.getenv("AUDIOBAKED_LANGUAGE"),
+                        help="Spoken language code, e.g. en, es, pt (default: auto-detect; env: AUDIOBAKED_LANGUAGE)")
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
     add_download_args(parser)
