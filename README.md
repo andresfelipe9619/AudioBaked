@@ -4,10 +4,11 @@
 
 **AudioBaked** is a Python toolkit for automated transcription and analysis of media files. It uses [WhisperX](https://github.com/m-bain/whisperX) for word-aligned, speaker-separated transcripts, can download media straight from a link with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and can optionally send the transcript to an OpenAI model for a structured analysis.
 
-It ships three command-line tools:
+It ships three command-line tools and a web UI:
 
 | Script                 | What it does                                                                                       |
 |------------------------|----------------------------------------------------------------------------------------------------|
+| `webui.py`             | A local web page: drag-and-drop files or paste links, then preview and download the results.       |
 | `main.py`              | The main pipeline: WhisperX transcription + diarization, subtitles, burn-in, GPT analysis, URLs.   |
 | `transcribe_mlx.py`    | Batch transcription of Spanish (Latin American) audio on Apple Silicon with Whisper large-v3 (mlx). |
 | `clean_transcripts.py` | A conservative post-pass: apply your own entity fixes and reflow transcripts into paragraphs.     |
@@ -21,6 +22,12 @@ It ships three command-line tools:
 - **🔗 URLs:** Instagram, YouTube, TikTok, X/Twitter, Facebook, Vimeo and anything else yt-dlp supports. Media is downloaded to a temporary folder and **deleted after processing** (keep it with `--keep-media DIR`).
 - **📋 Batches:** Pass several files and/or URLs at once, or a `--urls` list file. A failing item does not stop the batch; a summary of failures is printed at the end.
 - **🍪 Login-gated content:** Reuse your browser session with `--cookies-from-browser chrome` (or a `cookies.txt` via `--cookies`).
+
+### Web UI (`webui.py`)
+- **🖱️ Drag and drop:** Drop audio/video files or paste links, pick model, language, AI analysis and burn-in, and press *Bake it*.
+- **📊 Job list:** Jobs run one at a time in the background; the page shows queued/running/done/failed with elapsed time and errors.
+- **👁️ Preview & download:** Read transcripts, subtitles and the analysis in the page, or download any output file.
+- **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
 
 ### Transcription (`main.py`)
 - **🤖 WhisperX:** Batched Whisper transcription followed by forced alignment for accurate timestamps.
@@ -94,7 +101,7 @@ pip install -r requirements.txt
 > `mlx-whisper` is only needed for `transcribe_mlx.py` and only installs on Apple Silicon. On other machines, remove it from `requirements.txt` or install the rest by hand:
 >
 > ```bash
-> pip install python-dotenv openai rich torch torchaudio pyannote.audio yt-dlp git+https://github.com/m-bain/whisperx.git
+> pip install python-dotenv openai rich flask torch torchaudio pyannote.audio yt-dlp git+https://github.com/m-bain/whisperx.git
 > ```
 
 ---
@@ -127,7 +134,8 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `OPENAI_SYSTEM_PROMPT`            | `main.py`             | Instructions for the analysis. Default: a generic "analyze this" prompt. |
 | `HF_TOKEN`                        | `main.py`             | Enables speaker diarization.                                            |
 | `AUDIOBAKED_LANGUAGE`             | `main.py`             | Default for `--language`. Unset = auto-detect.                          |
-| `AUDIOBAKED_COOKIES_FROM_BROWSER` | both transcribers     | Default for `--cookies-from-browser`.                                   |
+| `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
+| `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
 | `WHISPER_INITIAL_PROMPT`          | `transcribe_mlx.py`   | Default decoder seed prompt.                                            |
 
 **Diarization setup:** create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) and [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1).
@@ -243,6 +251,29 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 
 ---
 
+## 🖱️ Usage — `webui.py`
+
+```bash
+python webui.py
+```
+
+Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
+
+| Flag           | Description                                                              | Default     |
+|----------------|--------------------------------------------------------------------------|-------------|
+| `--host`       | Interface to bind. Use `0.0.0.0` to reach it from other devices.         | `127.0.0.1` |
+| `--port`       | Port to listen on.                                                       | `7860`      |
+| `--output-dir` | Where results go. One subfolder per input.                               | `output`    |
+
+- Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box, `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
+- *Burn subtitles* only applies to video files; audio files just get transcripts.
+- Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
+- The job list lives in memory and is cleared when the server stops; output files stay on disk.
+
+> ⚠️ The web UI has no login. Keep the default `127.0.0.1` unless you trust everyone on your network.
+
+---
+
 ## 🍎 Usage — `transcribe_mlx.py` (Spanish, Apple Silicon)
 
 ```bash
@@ -301,6 +332,8 @@ python main.py --analyze-transcript output/meeting/meeting.clean.txt
 ```
 AudioBaked/
 ├── main.py               # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
+├── webui.py              # Local drag-and-drop web UI on top of main.py (Flask)
+├── templates/index.html  # The web UI page
 ├── transcribe_mlx.py     # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
 ├── clean_transcripts.py  # Entity fixes + paragraph reflow for transcripts
 ├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
@@ -326,7 +359,7 @@ AudioBaked/
 - [x] Accept URLs (Instagram, YouTube, TikTok, …) as input.
 - [x] Make speaker diarization optional.
 - [x] Add a command-line flag to specify the transcription language (`--language`).
-- [ ] Develop a simple web UI for drag-and-drop transcription.
+- [x] Develop a simple web UI for drag-and-drop transcription (`webui.py`).
 - [ ] Chunk long transcripts for deeper GPT analysis (today only the first 8,000 characters are analyzed).
 
 ---

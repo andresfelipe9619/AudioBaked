@@ -7,3 +7,4 @@ torchaudio
 pyannote.audio
 mlx-whisper
 yt-dlp
+flask
