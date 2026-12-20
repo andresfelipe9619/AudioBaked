@@ -4,6 +4,15 @@
 
 **AudioBaked** is a Python toolkit for automated transcription and analysis of media files. It uses [WhisperX](https://github.com/m-bain/whisperX) for word-aligned, speaker-separated transcripts, can download media straight from a link with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and can optionally send the transcript to an OpenAI model for a structured analysis.
 
+**Quick start** (needs Python 3.9+ and `ffmpeg`):
+
+```bash
+pip install -r requirements.txt
+python main.py my_video.mp4 --export-only
+```
+
+You get `output/my_video/my_video.srt` and `.txt`. Add `--analyze` for a GPT summary, or pass a YouTube or Instagram link instead of a file.
+
 It ships three command-line tools:
 
 | Script                 | What it does                                                                                       |
@@ -327,3 +336,9 @@ AudioBaked/
 ## 📜 License
 
 This project is licensed under the MIT License. Feel free to fork, bake, and remix it.
+
+---
+
+## 👋 Author
+
+Built by Andrés Suárez, independent consultant and Forward Deployed Engineer in Cali, Colombia. More at [andressuarez.dev](https://www.andressuarez.dev), including how I put AI to work in production.
