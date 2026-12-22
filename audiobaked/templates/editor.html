@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name or "Transcripts" }} · AudioBaked editor</title>
+<style>
+  :root {
+    --bg: #faf7f2; --panel: #ffffff; --ink: #2b2520; --muted: #7a6f66; --line: #e8e1d8;
+    --accent: #c8632b; --accent-ink: #ffffff; --ok: #2f7d4f; --bad: #b3362d; --now: #fbeee4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1815; --panel: #24201c; --ink: #f1ebe4; --muted: #a99d92; --line: #3a332d; --accent: #e07a3f; --now: #3a2a1f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 20px 120px; }
+  a { color: var(--accent); text-decoration: none; }
+  h1 { margin: 4px 0 12px; font-size: 22px; overflow-wrap: anywhere; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
+  .bar { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  audio { flex: 1 1 320px; min-width: 0; }
+  button { font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 8px 18px; font-weight: 600; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  #status { font-size: 13px; color: var(--muted); }
+  #status.bad { color: var(--bad); } #status.ok { color: var(--ok); }
+  .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .names label { font-size: 12px; color: var(--muted); display: block; }
+  input, select, textarea { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; width: 100%; }
+  .seg { display: grid; grid-template-columns: 62px 150px 1fr; gap: 10px; align-items: start; padding: 6px 8px; border-radius: 8px; }
+  .seg.now { background: var(--now); }
+  .seg button.time { border: 0; background: none; color: var(--accent); padding: 6px 0; font-variant-numeric: tabular-nums; text-align: left; }
+  .seg button.time:disabled { color: var(--muted); cursor: default; }
+  .seg textarea { resize: vertical; min-height: 2.2em; line-height: 1.45; field-sizing: content; }
+  .seg.changed textarea { border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 13px; }
+  ul.recs { padding-left: 20px; }
+  @media (max-width: 640px) { .seg { grid-template-columns: 1fr; gap: 4px; } }
+</style>
+</head>
+<body>
+<main>
+  <a href="/">← Back to AudioBaked</a>
+  {% if not name %}
+    <h1>✏️ Transcript editor</h1>
+    <div class="panel">
+      {% if recordings %}
+        <p>Pick a recording to fix its text and speakers:</p>
+        <ul class="recs">{% for r in recordings %}<li><a href="/edit/{{ r | urlencode }}">{{ r }}</a></li>{% endfor %}</ul>
+      {% else %}
+        <p class="hint">No transcripts in the output folder yet.</p>
+      {% endif %}
+    </div>
+  {% else %}
+    <h1>✏️ {{ name }}</h1>
+    <div class="bar">
+      <audio id="audio" controls preload="metadata" hidden></audio>
+      <span id="noaudio" class="hint" hidden>No audio kept for this recording, so there is nothing to play. New jobs in the web UI keep a small copy.</span>
+      <button class="primary" id="save" disabled>Save</button>
+      <span id="status" role="status">Loading…</span>
+    </div>
+
+    <div class="panel">
+      <strong>Speakers</strong>
+      <p class="hint" style="margin:2px 0 10px">Names replace the labels in the .txt, .srt and .vtt files. Leave one empty to keep the label.</p>
+      <div class="names" id="names"></div>
+    </div>
+
+    <div class="panel">
+      <p class="hint" style="margin-top:0">Click a time to play from there. Edit a line to fix it; clear it to delete it. Saving rewrites the transcript and subtitles; an edited line keeps its start and end, but its words are timed evenly. Analysis, translations and burned videos are not redone: delete one and run again to remake it. Ctrl/⌘+S saves.</p>
+      <div id="segments"></div>
+    </div>
+  {% endif %}
+</main>
+
+{% if name %}
+<script>
+const NAME = {{ name | tojson }};
+const $ = (s) => document.querySelector(s);
+const audio = $("#audio"), status = $("#status"), saveBtn = $("#save");
+let data = null, rows = [], dirty = false, current = -1;
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  for (const c of children) if (c != null) node.append(c);
+  return node;
+}
+
+function fmt(t) {
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = Math.floor(t % 60);
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+}
+
+function setStatus(text, cls = "") { status.textContent = text; status.className = cls; }
+
+function markDirty() {
+  dirty = true;
+  saveBtn.disabled = false;
+  setStatus("Unsaved changes");
+}
+
+function labelName(label) { return (data.names[label] || "").trim(); }
+
+function speakerOptions(select, value) {
+  select.replaceChildren(...data.labels.map((l) => el("option", { value: l, textContent: labelName(l) || l, title: l, selected: l === value })));
+}
+
+function render() {
+  $("#names").replaceChildren(...data.labels.map((label) => {
+    const input = el("input", { type: "text", value: data.names[label] || "", placeholder: label, maxLength: 60 });
+    input.addEventListener("input", () => {
+      data.names[label] = input.value;
+      rows.forEach((r) => speakerOptions(r.speaker, r.speaker.value));
+      markDirty();
+    });
+    return el("div", {}, el("label", { textContent: label }), input);
+  }));
+  rows = data.segments.map((seg, i) => {
+    const time = el("button", { className: "time", type: "button", textContent: fmt(seg.start), title: "Play from here", disabled: !data.audio,
+      onclick: () => { audio.currentTime = seg.start; audio.play(); } });
+    const speaker = el("select", { "aria-label": "Speaker" });
+    speakerOptions(speaker, seg.speaker);
+    const text = el("textarea", { value: seg.text, rows: 1, "aria-label": `Line ${i + 1}` });
+    const node = el("div", { className: "seg" }, time, speaker, text);
+    const changed = () => { node.classList.toggle("changed", text.value.trim() !== seg.text || speaker.value !== seg.speaker); markDirty(); };
+    text.addEventListener("input", changed);
+    speaker.addEventListener("change", changed);
+    return { node, speaker, text, seg };
+  });
+  $("#segments").replaceChildren(...rows.map((r) => r.node));
+}
+
+async function load() {
+  const res = await fetch(`/api/recordings/${encodeURIComponent(NAME)}/transcript`);
+  data = await res.json();
+  if (!res.ok) { setStatus(data.error || "Could not load", "bad"); return; }
+  if (data.audio) { audio.src = `/api/recordings/${encodeURIComponent(NAME)}/audio`; audio.hidden = false; }
+  else $("#noaudio").hidden = false;
+  render();
+  dirty = false; saveBtn.disabled = true;
+  setStatus(`${data.segments.length} lines`);
+}
+
+async function save() {
+  if (!dirty) return;
+  saveBtn.disabled = true;
+  setStatus("Saving…");
+  const body = { segments: rows.map((r) => ({ text: r.text.value, speaker: r.speaker.value })), names: data.names };
+  try {
+    const res = await fetch(`/api/recordings/${encodeURIComponent(NAME)}/transcript`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || res.statusText);
+    await load();
+    setStatus("Saved: " + out.saved.join(", "), "ok");
+  } catch (err) {
+    saveBtn.disabled = false;
+    setStatus(err.message, "bad");
+  }
+}
+
+// Highlight the line being played, and keep it in view.
+audio.addEventListener("timeupdate", () => {
+  const t = audio.currentTime;
+  let i = rows.findIndex((r) => t >= r.seg.start && t < r.seg.end);
+  if (i === current) return;
+  if (current >= 0 && rows[current]) rows[current].node.classList.remove("now");
+  current = i;
+  if (i >= 0) {
+    rows[i].node.classList.add("now");
+    if (!rows[i].node.contains(document.activeElement)) rows[i].node.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+});
+
+saveBtn.addEventListener("click", save);
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
+});
+window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+load();
+</script>
+{% endif %}
+</body>
+</html>

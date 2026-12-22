@@ -29,6 +29,15 @@ def clean_command(src, dest, level="light"):
     return ["ffmpeg", "-y", "-i", src, "-vn", *filters, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", dest]
 
 
+def listen_copy(src, dest):
+    """A small mono AAC copy of src's audio (about 0.35 MB a minute), for the transcript editor."""
+    tmp = dest + ".part.m4a"
+    subprocess.run(["ffmpeg", "-y", "-i", src, "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "48k", tmp],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.replace(tmp, dest)
+    return dest
+
+
 @contextlib.contextmanager
 def cleaned(src, level="light", keep_as=None):
     """Yield a cleaned copy of src's audio, named like src (so outputs keep their names),

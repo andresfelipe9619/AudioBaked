@@ -60,3 +60,13 @@ def test_process_file_transcribes_the_cleaned_audio(tmp_path, monkeypatch):
     main.process_file(str(media), args)
     assert seen["src"] == str(media) and seen["level"] == "strong" and seen["transcribed"] == "/tmp/x/call.wav"
     assert seen["keep_as"].endswith(os.path.join("call", "call_clean.wav"))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_listen_copy(tmp_path):
+    src = tmp_path / "talk.wav"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=f=300:d=2", str(src)], check=True, capture_output=True)
+    out = audio.listen_copy(str(src), str(tmp_path / "talk_listen.m4a"))
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", out],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    assert probe == "aac,1" and not os.path.exists(out + ".part.m4a")

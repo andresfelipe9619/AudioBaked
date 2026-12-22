@@ -49,11 +49,24 @@
   pre { white-space: pre-wrap; word-wrap: break-word; max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 13px; margin: 10px 0 0; }
   .empty { color: var(--muted); }
   .warn { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 18px; }
+  fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 12px; margin: 0; min-width: 0; }
+  legend { font-weight: 600; font-size: 14px; padding: 0 4px; }
+  fieldset .check { margin: 6px 0; }
+  fieldset select, fieldset input[type=text] { margin: 2px 0 6px; }
+  .indent { margin-left: 24px; width: calc(100% - 24px) !important; }
+  .actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .top a, .job-head a { color: var(--accent); text-decoration: none; font-size: 14px; }
+  .interrupted { color: var(--muted); }
+  .job-head button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 2px; }
+  pre.log { max-height: 220px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 6px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>🍃 AudioBaked</h1>
+  <div class="top"><h1>🍃 AudioBaked</h1><a href="/edit">✏️ Transcript editor</a></div>
   <p class="sub">Drop audio or video, or paste links. Get speaker-labelled transcripts, subtitles and an optional AI analysis.</p>
 
   <form class="panel" id="form">
@@ -96,26 +109,36 @@
         <label class="block" for="num_speakers">Speakers</label>
         <input type="number" id="num_speakers" name="num_speakers" min="1" max="20" placeholder="auto" {% if not has_hf %}disabled title="Needs HF_TOKEN"{% endif %}>
       </div>
-      <div>
-        <label class="check"><input type="checkbox" name="analyze" value="1" {% if not has_openai %}disabled{% endif %}> AI analysis <span class="hint">({{ analysis_model }})</span></label>
-        <select name="preset" aria-label="Analysis preset" {% if not has_openai %}disabled{% endif %} style="margin: 2px 0 6px">
+    </div>
+
+    <div class="options">
+      <fieldset>
+        <legend>Transcription</legend>
+        <label class="check" title="Noise reduction and loudness normalization before transcribing"><input type="checkbox" name="clean_audio" value="1"> Clean up noisy audio</label>
+        <label class="check" title="By default, files that were already processed reuse their transcript"><input type="checkbox" name="force" value="1"> Redo if already done</label>
+      </fieldset>
+      <fieldset>
+        <legend>Subtitles</legend>
+        <label class="check"><input type="checkbox" name="burn" value="1"> Burn into the video</label>
+        <label class="check" title="Word-by-word highlighting; burned in when Burn is on"><input type="checkbox" name="karaoke" value="1"> Karaoke (word by word)</label>
+        <select name="subtitle_style" aria-label="Subtitle style">
+          {% for s in styles %}<option value="{{ s }}">{{ s }} style</option>{% endfor %}
+        </select>
+        <input type="text" name="translate" maxlength="100" placeholder="Translate to: en, pt-BR" aria-label="Translate subtitles to" {% if not has_openai %}disabled title="Needs OPENAI_API_KEY"{% endif %}>
+      </fieldset>
+      <fieldset {% if not has_openai %}title="Needs OPENAI_API_KEY"{% endif %}>
+        <legend>AI <span class="hint">({{ analysis_model }})</span></legend>
+        <label class="check"><input type="checkbox" name="analyze" value="1" {% if not has_openai %}disabled{% endif %}> Analysis</label>
+        <select name="preset" class="indent" aria-label="Analysis preset" {% if not has_openai %}disabled{% endif %}>
           {% if not default_preset %}<option value="">custom (OPENAI_SYSTEM_PROMPT)</option>{% endif %}
           {% for p in presets %}<option value="{{ p }}" {% if p == default_preset %}selected{% endif %}>{{ p }}</option>{% endfor %}
         </select>
         <label class="check"><input type="checkbox" name="action_items" value="1" {% if not has_openai %}disabled{% endif %}> Action items (JSON + CSV)</label>
-        <label class="check"><input type="checkbox" name="burn" value="1"> Burn subtitles into video</label>
-        <label class="check" title="Word-by-word highlighting; burned in when Burn is on"><input type="checkbox" name="karaoke" value="1"> Karaoke subtitles</label>
-        <select name="subtitle_style" aria-label="Subtitle style" style="margin: 2px 0 6px">
-          {% for s in styles %}<option value="{{ s }}">{{ s }} style</option>{% endfor %}
-        </select>
-        <label class="check" title="Burn needs a video; vertical crops clips to 9:16"><input type="number" name="clips" min="0" max="10" value="0" style="width:4em" {% if not has_openai %}disabled{% endif %}> highlight clips <input type="checkbox" name="clip_vertical" value="1"> 9:16</label>
         <label class="check"><input type="checkbox" name="chapters" value="1" {% if not has_openai %}disabled{% endif %}> YouTube chapters</label>
-        <input type="text" name="translate" maxlength="100" placeholder="Translate to: en, pt-BR" aria-label="Translate subtitles to" {% if not has_openai %}disabled{% endif %} style="margin: 2px 0 6px">
-        <label class="check" title="Noise reduction and loudness normalization before transcribing"><input type="checkbox" name="clean_audio" value="1"> Clean up noisy audio</label>
-        <label class="check" title="By default, files that were already processed reuse their transcript"><input type="checkbox" name="force" value="1"> Redo if already done</label>
-      </div>
-      <div style="flex:0 0 auto"><button class="primary" id="start" type="submit">Bake it</button></div>
+        <label class="check" title="Cut the best moments of a video into clips; 9:16 crops them for reels"><input type="number" name="clips" min="0" max="10" value="0" style="width:4.2em" {% if not has_openai %}disabled{% endif %}> highlight clips <input type="checkbox" name="clip_vertical" value="1" {% if not has_openai %}disabled{% endif %}> 9:16</label>
+      </fieldset>
     </div>
+    <div class="actions"><button class="primary" id="start" type="submit">Bake it</button></div>
     {% if not has_openai %}<div class="warn">AI analysis needs <code>OPENAI_API_KEY</code> in your <code>.env</code>.</div>{% endif %}
     {% if not has_hf %}<div class="warn">No <code>HF_TOKEN</code>: transcripts won't be split by speaker.</div>{% endif %}
     <div id="error" role="alert"></div>
@@ -212,14 +235,19 @@ function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(
 function renderJob(job) {
   const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.speaker_names, job.options.guess_speaker_names && "guess names", job.options.analyze && `analysis${job.options.preset ? ` (${job.options.preset})` : ""}`, job.options.action_items && "action items", job.options.clean_audio && "clean audio", job.options.burn && "burn", job.options.karaoke && "karaoke", job.options.subtitle_style && job.options.subtitle_style !== "default" && job.options.subtitle_style + " style",
         job.options.translate && "→ " + job.options.translate, job.options.chapters && "chapters", job.options.clips && job.options.clips + " clip(s)", job.options.force && "redo"].filter(Boolean).join(" · ");
+  const finished = ["done", "failed", "interrupted"].includes(job.status);
   const head = el("div", { className: "job-head" },
     el("span", { className: "job-src", textContent: job.source, title: job.source }),
-    el("span", { className: `chip ${job.status}`, textContent: job.status }));
+    job.status === "done" && job.recording ? el("a", { href: `/edit/${encodeURIComponent(job.recording)}`, textContent: "✏️ Edit transcript" }) : null,
+    el("span", { className: `chip ${job.status}`, textContent: job.status }),
+    finished ? el("button", { type: "button", textContent: "×", title: "Remove from the list (files stay)", onclick: () => removeJob(job.id) }) : null);
   const meta = el("div", { className: "meta", textContent: metaText(job, opts) });
   meta.dataset.opts = opts;
   const node = el("div", { className: "job" }, head, meta);
   node.dataset.id = job.id;
-  if (job.status === "failed") node.append(el("div", { className: "meta failed", textContent: job.error }));
+  if (job.status === "failed" || job.status === "interrupted") node.append(el("div", { className: `meta ${job.status}`, textContent: job.error }));
+  if (job.status === "running") node.append(el("pre", { className: "log", textContent: (job.log || []).join("\n") || "Starting…" }));
+  else if (finished && job.log && job.log.length) node.append(el("details", {}, el("summary", { textContent: `Log (${job.log.length} line${job.log.length === 1 ? "" : "s"})` }), el("pre", { className: "log", textContent: job.log.join("\n") })));
   if (job.status === "done") {
     const pre = el("pre", { hidden: true });
     const links = job.files.map((name) => {
@@ -233,6 +261,11 @@ function renderJob(job) {
     node.append(el("div", { className: "files" }, ...links), pre);
   }
   return node;
+}
+
+async function removeJob(id) {
+  await fetch(`/api/jobs/${id}`, { method: "DELETE" });
+  refresh();
 }
 
 let lastSnapshot = "";
@@ -250,9 +283,15 @@ async function refresh() {
       for (const j of jobs.filter((j) => j.status === "running")) {
         const meta = document.querySelector(`.job[data-id="${j.id}"] .meta`);
         if (meta) meta.textContent = metaText(j, meta.dataset.opts);
+        const log = document.querySelector(`.job[data-id="${j.id}"] pre.log`);
+        if (log && j.log && j.log.length) {
+          const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+          log.textContent = j.log.join("\n");
+          if (atEnd) log.scrollTop = log.scrollHeight;  // follow the log unless you scrolled up
+        }
       }
     }
-    if (jobs.some((j) => j.status === "queued" || j.status === "running")) pollTimer = setTimeout(refresh, 2000);
+    if (jobs.some((j) => j.status === "queued" || j.status === "running")) pollTimer = setTimeout(refresh, 1500);
   } catch {
     pollTimer = setTimeout(refresh, 5000);
   }
