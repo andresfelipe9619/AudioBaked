@@ -142,3 +142,11 @@ def test_main_cli_rejects_bad_names_before_transcribing(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         main.main()
     assert "SPEAKER_NN=Name" in capsys.readouterr().err
+
+
+def test_sibling_files_include_vtt(tmp_path):
+    import speakers as sp
+    for ext in (".txt", ".srt", ".vtt", ".ass"):
+        (tmp_path / f"call{ext}").write_text("SPEAKER_00: hola\n", encoding="utf-8")
+    found = sp.sibling_files(str(tmp_path / "call.txt"))
+    assert sorted(p.rsplit(".", 1)[1] for p in found) == ["srt", "txt", "vtt"]

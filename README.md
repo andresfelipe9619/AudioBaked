@@ -11,9 +11,9 @@ pip install -r requirements.txt
 python main.py my_video.mp4 --export-only
 ```
 
-You get `output/my_video/my_video.srt` and `.txt`. Add `--analyze` for a GPT summary, or pass a YouTube or Instagram link instead of a file.
+You get `output/my_video/my_video.txt`, `.srt` and `.vtt`. Add `--analyze` for an AI report, `--action-items` for a to-do list, `--burn --karaoke` for reel-style captions, or pass a YouTube or Instagram link instead of a file. Prefer clicking? Run `python webui.py`.
 
-It ships three command-line tools and a web UI:
+It ships a web UI and four command-line tools:
 
 | Script                 | What it does                                                                                       |
 |------------------------|----------------------------------------------------------------------------------------------------|
@@ -31,27 +31,32 @@ It ships three command-line tools and a web UI:
 - **🎙️ Local files:** Any audio/video format `ffmpeg` can read (`.mp4`, `.mov`, `.mkv`, `.mp3`, `.wav`, `.m4a`, …).
 - **🔗 URLs:** Instagram, YouTube, TikTok, X/Twitter, Facebook, Vimeo and anything else yt-dlp supports. Media is downloaded to a temporary folder and **deleted after processing** (keep it with `--keep-media DIR`).
 - **📋 Batches:** Pass several files and/or URLs at once, or a `--urls` list file. A failing item does not stop the batch; a summary of failures is printed at the end.
+- **⏭️ Re-runs are cheap:** Steps whose output already exists are skipped: a file or link that was already transcribed is not transcribed (or downloaded) again, so you can re-run a batch after a failure, or add `--analyze` later and only the analysis runs. `--force` redoes everything.
 - **🍪 Login-gated content:** Reuse your browser session with `--cookies-from-browser chrome` (or a `cookies.txt` via `--cookies`).
 
 ### Web UI (`webui.py`)
-- **🖱️ Drag and drop:** Drop audio/video files or paste links, pick model, language, AI analysis and burn-in, and press *Bake it*.
+- **🖱️ Drag and drop:** Drop audio/video files or paste links, pick the options, and press *Bake it*.
+- **🎛️ Same features as the CLI:** model, language, vocabulary, number of speakers, speaker names (given or guessed), AI analysis with a preset, action items, burned-in and karaoke subtitles, and *Redo if already done*.
 - **📊 Job list:** Jobs run one at a time in the background; the page shows queued/running/done/failed with elapsed time and errors.
-- **👁️ Preview & download:** Read transcripts, subtitles and the analysis in the page, or download any output file.
+- **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file.
 - **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
 
 ### Transcription (`main.py`)
 - **🤖 WhisperX:** Batched Whisper transcription followed by forced alignment for accurate timestamps.
 - **🌐 Language:** Detected automatically, or set it with `--language es` (faster, and avoids misdetection on short or noisy clips).
 - **🗣️ Speaker diarization (optional):** With a Hugging Face token, every line is labelled (`SPEAKER_00`, `SPEAKER_01`, …). Without one, diarization is skipped and lines are labelled `SPEAKER_UNKNOWN` — transcription still works.
+- **📚 Vocabulary hints:** Get names, brands and jargon spelled right: `--initial-prompt "Reunión con Ana Gómez sobre Supabase"` (or `--initial-prompt-file`, `WHISPER_INITIAL_PROMPT`) primes Whisper, and `--hotwords "Supabase, Next.js"` (or `WHISPER_HOTWORDS`) favours those words while decoding. The web UI has a *Vocabulary* field.
 - **🔢 Speaker count hints:** Tell diarization how many people talk with `--num-speakers 2`, or bound it with `--min-speakers` / `--max-speakers`. This fixes the common "one speaker split in two" or "two speakers merged" mistakes.
 - **🏷️ Speaker names:** Turn `SPEAKER_00` into `Ana` with `--speaker-names "Ana,Luis"` (in order of appearance: the first voice heard is Ana), explicit pairs, a JSON file, or `--guess-speaker-names` to let the AI find names in the conversation ("Hi, I'm Ana", "thanks, Luis"). Names go into the `.txt`, `.srt`, burned-in subtitles and the analysis, and the mapping is saved as `speakers.json`.
 - **⚡ GPU when available:** Uses CUDA (`float16`) if present, otherwise CPU (`int8`).
 - **⚙️ Model choice:** `--model tiny|base|small|medium|large…` to trade speed for accuracy.
 
 ### Outputs
-- **📄 `.srt` and `.txt`** transcripts with speaker labels, in one subfolder per input.
+- **📄 `.txt`, `.srt` and `.vtt`** transcripts with speaker labels, in one subfolder per input.
 - **🎧 Audio extraction:** `--extract-audio` pulls the audio track into an `.mp3` before transcribing.
 - **🔥 Burned-in subtitles:** `--burn` renders a `_subtitled.mp4` copy of the video with `ffmpeg`.
+- **💬 Readable subtitles:** Using word timings, long segments are cut into short cues (2 lines of 42 characters by default, at most 7 s, split at pauses), written as `.srt` and `.vtt` (for web players and YouTube). Tune with `--max-line-chars` / `--max-lines`.
+- **🎤 Karaoke captions:** `--karaoke` also writes `<name>.ass`, where each word lights up as it's spoken, the reel style. With `--burn` it's what gets burned in.
 - **🧾 Source metadata:** For URL inputs, a `source.json` (URL, title, uploader, upload date, duration, description) is saved next to the transcript.
 
 ### Analysis
@@ -157,8 +162,9 @@ AUDIOBAKED_CHUNK_CHARS="20000"
 # Default browser for login-gated URLs (same as --cookies-from-browser)
 AUDIOBAKED_COOKIES_FROM_BROWSER="chrome"
 
-# Decoder seed prompt for transcribe_mlx.py (names, jargon, register)
+# Vocabulary hints: names, brands and jargon to spell right (all transcribers)
 WHISPER_INITIAL_PROMPT="Reunión con ..."
+# WHISPER_HOTWORDS="Supabase, Next.js"   # main.py / webui.py only
 ```
 
 | Variable                          | Used by               | Purpose                                                                 |
@@ -175,7 +181,8 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
 | `AUDIOBAKED_CHUNK_CHARS`          | `main.py`, `webui.py` | Chunk size for analyzing long transcripts (default 20000).              |
-| `WHISPER_INITIAL_PROMPT`          | `transcribe_mlx.py`   | Default decoder seed prompt.                                            |
+| `WHISPER_INITIAL_PROMPT`          | all three             | Default decoder seed prompt (vocabulary hint).                          |
+| `WHISPER_HOTWORDS`                | `main.py`, `webui.py` | Default for `--hotwords`.                                               |
 
 **Analyzing with another provider:** set `OPENAI_BASE_URL` to the server's OpenAI-compatible endpoint, `OPENAI_API_KEY` to its key (any non-empty value for local servers), and pick one of its models:
 
@@ -215,6 +222,10 @@ python main.py [FILE_OR_URL ...] [options]
 | `--model`                | Whisper model (`tiny`, `base`, `small`, `medium`, `large`, `large-v2`, `large-v3`, …).            | `medium`   |
 | `--language`             | Spoken language code (`en`, `es`, `pt`, `fr`, …). Skips detection.                                 | auto-detect |
 | `--output-dir`           | Where results go. One subfolder is created per input.                                             | `./output` |
+| `--force`                | Redo every step, even ones whose output already exists (by default they are skipped).             | Off        |
+| `--initial-prompt`       | Text with the names and terms to spell right (env `WHISPER_INITIAL_PROMPT`).                      | —          |
+| `--initial-prompt-file`  | Read the initial prompt from a file (wins over `--initial-prompt`).                               | —          |
+| `--hotwords`             | Words to favour while decoding, e.g. `"Supabase, Next.js"` (env `WHISPER_HOTWORDS`).              | —          |
 | `--num-speakers`         | Exact number of speakers, if you know it. Needs `HF_TOKEN`.                                       | auto       |
 | `--min-speakers` / `--max-speakers` | Lower / upper bound on the number of speakers. Needs `HF_TOKEN`.                       | auto       |
 | `--speaker-names`        | `"Ana,Luis"` in order of appearance, or `"SPEAKER_01=Luis,SPEAKER_00=Ana"`.                       | —          |
@@ -222,7 +233,10 @@ python main.py [FILE_OR_URL ...] [options]
 | `--guess-speaker-names`  | Let the AI model read names from the conversation. Needs `OPENAI_API_KEY`. Explicit names win.    | Off        |
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
-| `--export-only`          | Only write the transcript files (`.srt`, `.txt`); never render video.                             | Off        |
+| `--karaoke`              | Also write `<name>.ass` with word-by-word highlighting; `--burn` then burns that.                  | Off        |
+| `--max-line-chars`       | Characters per subtitle line (try `32` for vertical 9:16 video).                                  | `42`       |
+| `--max-lines`            | Lines per subtitle cue.                                                                           | `2`        |
+| `--export-only`          | Only write the transcript and subtitle files; never render video.                                 | Off        |
 | `--analyze`              | Send the transcript to the AI model and save `<name>_analysis.md`.                                | Off        |
 | `--analyze-transcript`   | Analyze an existing `.txt` transcript instead of transcribing. The report is saved next to it.    | —          |
 | `--preset`               | Analysis instructions: `general`, `meeting`, `client-call`, `interview`, `podcast`, `lecture`, `reel`, or your own. | `general`  |
@@ -281,6 +295,15 @@ python main.py interview.mp3 --num-speakers 2 --speaker-names "Ana,Luis" --analy
 python main.py team_call.mp4 --guess-speaker-names --export-only
 ```
 
+**Get names and jargon spelled right:**
+
+```bash
+python main.py call.m4a --language es --initial-prompt "Llamada con Ana Gómez de ACME sobre Supabase y Next.js"
+python main.py call.m4a --hotwords "Supabase, Next.js, ACME" --initial-prompt-file prompts_local/acme.txt
+```
+
+The initial prompt works best as a natural sentence in the spoken language. Keep client-specific prompt files out of the repo.
+
 **Force the language (skip auto-detection):**
 
 ```bash
@@ -310,6 +333,14 @@ python main.py --analyze-transcript notes.txt --action-items
 
 In Notion, use *Import → CSV* to turn `<name>_actions.csv` into a task database.
 
+**Karaoke captions for a vertical reel:**
+
+```bash
+python main.py reel.mp4 --burn --karaoke --max-line-chars 28
+```
+
+Already transcribed it without `--karaoke`? Run the same command again: the `.ass` file is made from `<name>_segments.json`, without transcribing again (add `--force` if `_subtitled.mp4` already exists, to re-burn it).
+
 **Transcribe a reel straight from a URL (media deleted afterwards):**
 
 ```bash
@@ -324,6 +355,21 @@ python main.py --urls urls.txt --export-only --keep-media ./media
 
 When a URL is processed, only the audio is downloaded unless `--burn` needs the video.
 
+### 🔁 Re-runs and `--force`
+
+AudioBaked checks the input's output folder before each step and skips the ones already done:
+
+| Step | Skipped when this exists | Notes |
+|------|--------------------------|-------|
+| Transcription | `<name>.txt` and `<name>.srt` | For URLs, the earlier folder is found through its `source.json`, and nothing is downloaded. |
+| Missing subtitle formats | — | A `.vtt` or karaoke `.ass` that an older run didn't make is created from `<name>_segments.json`, keeping speaker names. |
+| Speaker names | never skipped | Names are applied to the saved transcript, so you can add them later. |
+| Burn-in | `<name>_subtitled.mp4` | For a URL, the video is downloaded again only if this is missing. |
+| Analysis | `<name>_analysis.md` | |
+| Action items | `<name>_actions.json` | |
+
+So `python main.py call.mp4` followed by `python main.py call.mp4 --analyze --action-items` transcribes once. Add `--force` to redo everything (for example after changing `--model`, `--language`, the vocabulary or speaker hints), or delete one output file to redo just that step.
+
 > **Cookies notes**
 > - Cookies are read locally by yt-dlp and only sent to the site being downloaded. Never commit `cookies.txt` (it is gitignored).
 > - macOS asks once for Keychain access to decrypt Chrome cookies; allow it.
@@ -336,8 +382,10 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 
 | File                       | Created when                                    |
 |----------------------------|-------------------------------------------------|
-| `<name>.srt`               | Always — subtitles with speaker labels.         |
+| `<name>.srt` / `<name>.vtt` | Always — subtitles with speaker labels, split into readable cues (`.vtt` is what web players and YouTube take). |
 | `<name>.txt`               | Always — one `SPEAKER: text` line per segment.  |
+| `<name>_segments.json`     | Always — timed segments and words, used to re-make subtitles without re-transcribing. |
+| `<name>.ass`               | `--karaoke` — word-highlighted subtitles.       |
 | `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
 | `<name>.mp3`               | `--extract-audio`                               |
 | `<name>_subtitled.mp4`     | `--burn`                                        |
@@ -364,6 +412,8 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
+- *Karaoke subtitles* adds the word-highlighted `.ass` file, and burns it in when *Burn subtitles* is on.
+- Re-uploading a file that was already processed reuses its transcript; tick *Redo if already done* to start over.
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
 - *Action items* writes the JSON and CSV files; both can be previewed in the page.
@@ -403,7 +453,7 @@ Writes `<name>.txt` and `<name>.srt` (plus `source.json` for URLs) to `<output-d
 
 ## 🏷️ Usage — `speakers.py`
 
-Name the speakers of a transcript you already have, without transcribing again. It rewrites the `.txt` and its sibling `.srt` in place and saves `speakers.json` next to them.
+Name the speakers of a transcript you already have, without transcribing again. It rewrites the `.txt` and its sibling `.srt` and `.vtt` in place and saves `speakers.json` next to them. (`main.py --speaker-names` does the same on a re-run, thanks to the skip rules above.)
 
 ```bash
 python speakers.py output/call/call.txt --names "Ana,Luis"              # in order of appearance
@@ -448,6 +498,7 @@ python main.py --analyze-transcript output/meeting/meeting.clean.txt
 ```
 AudioBaked/
 ├── main.py               # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
+├── subtitles.py          # Readable .srt/.vtt cues and karaoke .ass from word timings
 ├── analysis.py           # Transcript analysis, with chunking for long transcripts
 ├── webui.py              # Local drag-and-drop web UI on top of main.py (Flask)
 ├── templates/index.html  # The web UI page
@@ -470,6 +521,9 @@ AudioBaked/
 
 - **GPU acceleration:** With a CUDA GPU and drivers, WhisperX runs much faster. On Apple Silicon, use `transcribe_mlx.py` for GPU speed.
 - **Processing time:** Larger models are slower but more accurate. `--extract-audio` avoids decoding video during transcription.
+- **Changing settings:** finished steps are skipped, so after changing `--model`, `--language`, speaker hints or `--preset`, add `--force` (or delete that output file) to redo the affected step. See [Re-runs and `--force`](#-re-runs-and---force).
+- **Subtitles for vertical video:** `--max-line-chars 28` to `32` keeps lines inside a 9:16 frame; karaoke captions look best with one or two short lines.
+- **Spreadsheets:** `<name>_actions.csv` is UTF-8 with a BOM, so Excel shows accents correctly when you double-click it.
 - **Long transcripts:** A chunked analysis makes one request per chunk plus one or more to combine them. Raise `--chunk-chars` for fewer, larger requests (o4-mini accepts far more than the default), or lower it for more detailed notes.
 - **Windows paths:** Wrap paths with spaces in double quotes.
 
@@ -480,27 +534,24 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Skip finished work:** don't re-transcribe when outputs already exist in `output/`; add `--force` to redo.
-2. [ ] **Vocabulary hints in `main.py`:** `--initial-prompt` / `--initial-prompt-file` like `transcribe_mlx.py`, passed to WhisperX.
-3. [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
+1. [ ] **Subtitle styling:** font, size, colour and position for `--burn`, with a vertical 9:16 preset.
+2. [ ] **Translation:** `--translate en` via Whisper's translate task or AI translation of the `.srt`, for multi-language subtitles.
+3. [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
 
 ### 🔧 Foundations
 - [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
 - [ ] **Docker image:** `ffmpeg` + WhisperX preinstalled, one command to run.
 
 ### 🎙️ Transcription quality
-- [ ] **Translation:** `--translate en` via Whisper's translate task or AI translation of the `.srt`, for multi-language subtitles.
 - [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
 - [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
 
 ### 🎬 Reels & short video
-- [ ] **Subtitle styling:** font, size, colour and position for `--burn`, with a vertical 9:16 preset.
 - [ ] **Highlight clips:** the AI picks the best 30–60 s moments and `ffmpeg` cuts them with burned-in subtitles.
 - [ ] **YouTube chapters:** timestamped chapters ready to paste into a video description.
 
 ### 🧠 Analysis
 - [ ] **Ask your recordings:** search or ask questions across everything in `output/` ("what did the client say about the budget?").
-- [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
 
 ### 🖱️ Web UI & workflow
 - [ ] **Live logs:** stream the pipeline's progress into the job card.
@@ -526,6 +577,9 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] CI workflow for the test suite (`ci/tests.yml`, Python 3.9 and 3.12).
 - [x] Per-platform requirements: `mlx-whisper` only installs on Apple Silicon.
 - [x] Structured action items (`--action-items` → JSON + CSV).
+- [x] Skip finished work (re-runs reuse transcripts; `--force` to redo).
+- [x] Vocabulary hints in `main.py` and the web UI (`--initial-prompt`, `--hotwords`).
+- [x] Better subtitles: readable cues, `.vtt`, karaoke `.ass` (`--karaoke`).
 
 </details>
 
