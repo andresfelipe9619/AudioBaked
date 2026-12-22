@@ -1,5 +1,6 @@
 import os
 import argparse
+import contextlib
 import json
 import subprocess
 import gc
@@ -11,6 +12,7 @@ from openai import OpenAI
 
 from audiobaked import __version__
 from audiobaked import actions as actions_lib
+from audiobaked import audio as audio_lib
 from audiobaked import analysis as analysis_lib
 from audiobaked import costs as costs_lib
 from audiobaked import reels as reels_lib
@@ -471,6 +473,7 @@ def output_paths(execution_dir, basename):
         "ass": path(".ass"),
         "segments": path("_segments.json"),
         "burn_ass": path("_burn.ass"),
+        "clean_audio": path("_clean.wav"),
         "chapters": path("_chapters.txt"),
         "clips": path("_clips.json"),
         "clips_dir": path("_clips"),
@@ -624,8 +627,13 @@ def process_file(input_path, args, source_video=None):
         fill_missing_subtitles(paths, execution_dir, args)
     else:
         audio_path = extract_audio(input_path, execution_dir) if args.extract_audio else input_path
-        _, _, transcript, _ = transcribe(audio_path, args.model, execution_dir, args.language,
-                                         speaker_hints(args), vocabulary_options(args), subtitle_options(args))
+        level = getattr(args, "clean_audio", None)
+        with (audio_lib.cleaned(audio_path, level, keep_as=paths["clean_audio"] if getattr(args, "keep_clean_audio", False)
+                                else None) if level else contextlib.nullcontext(audio_path)) as source:
+            if level:
+                console.print(f"🧽 [cyan]Cleaned up the audio ({level}) before transcribing.[/cyan]")
+            _, _, transcript, _ = transcribe(source, args.model, execution_dir, args.language,
+                                             speaker_hints(args), vocabulary_options(args), subtitle_options(args))
 
     return finish(execution_dir, basename, transcript, args, source_video or input_path)
 
@@ -707,6 +715,10 @@ def main():
                         help="Path(s) to video/audio files, or URLs (Instagram, YouTube, TikTok...)")
     parser.add_argument("--extract-audio", action="store_true", help="Extract audio from video before processing")
     parser.add_argument("--burn", action="store_true", help="Burn subtitles into the video")
+    parser.add_argument("--clean-audio", nargs="?", const="light", choices=list(audio_lib.FILTERS), metavar="LEVEL",
+                        help="Reduce noise and even out loudness before transcribing: light (default) or strong")
+    parser.add_argument("--keep-clean-audio", action="store_true",
+                        help="Also save the cleaned audio as <name>_clean.wav, to listen to it")
     parser.add_argument("--export-only", action="store_true", help="Only export the transcript (.srt and .txt)")
     parser.add_argument("--analyze", action="store_true", help="Send transcript to OpenAI for analysis")
     parser.add_argument("--action-items", action="store_true",

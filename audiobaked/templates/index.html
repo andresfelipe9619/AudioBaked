@@ -111,6 +111,7 @@
         <label class="check" title="Burn needs a video; vertical crops clips to 9:16"><input type="number" name="clips" min="0" max="10" value="0" style="width:4em" {% if not has_openai %}disabled{% endif %}> highlight clips <input type="checkbox" name="clip_vertical" value="1"> 9:16</label>
         <label class="check"><input type="checkbox" name="chapters" value="1" {% if not has_openai %}disabled{% endif %}> YouTube chapters</label>
         <input type="text" name="translate" maxlength="100" placeholder="Translate to: en, pt-BR" aria-label="Translate subtitles to" {% if not has_openai %}disabled{% endif %} style="margin: 2px 0 6px">
+        <label class="check" title="Noise reduction and loudness normalization before transcribing"><input type="checkbox" name="clean_audio" value="1"> Clean up noisy audio</label>
         <label class="check" title="By default, files that were already processed reuse their transcript"><input type="checkbox" name="force" value="1"> Redo if already done</label>
       </div>
       <div style="flex:0 0 auto"><button class="primary" id="start" type="submit">Bake it</button></div>
@@ -209,7 +210,7 @@ const PREVIEWABLE = /\.(txt|md|srt|vtt|json|csv)$/i;
 function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(" — "); }
 
 function renderJob(job) {
-  const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.speaker_names, job.options.guess_speaker_names && "guess names", job.options.analyze && `analysis${job.options.preset ? ` (${job.options.preset})` : ""}`, job.options.action_items && "action items", job.options.burn && "burn", job.options.karaoke && "karaoke", job.options.subtitle_style && job.options.subtitle_style !== "default" && job.options.subtitle_style + " style",
+  const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.speaker_names, job.options.guess_speaker_names && "guess names", job.options.analyze && `analysis${job.options.preset ? ` (${job.options.preset})` : ""}`, job.options.action_items && "action items", job.options.clean_audio && "clean audio", job.options.burn && "burn", job.options.karaoke && "karaoke", job.options.subtitle_style && job.options.subtitle_style !== "default" && job.options.subtitle_style + " style",
         job.options.translate && "→ " + job.options.translate, job.options.chapters && "chapters", job.options.clips && job.options.clips + " clip(s)", job.options.force && "redo"].filter(Boolean).join(" · ");
   const head = el("div", { className: "job-head" },
     el("span", { className: "job-src", textContent: job.source, title: job.source }),
