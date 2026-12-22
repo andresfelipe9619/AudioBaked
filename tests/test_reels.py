@@ -8,12 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import main
-import reels
-import subtitles as subs
-import translate
-
-
+from audiobaked import main
+from audiobaked import reels
+from audiobaked import subtitles as subs
+from audiobaked import translate
 class FakeClient:
     """Answers each request with fn(instructions, content)."""
 

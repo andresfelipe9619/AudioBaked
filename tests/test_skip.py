@@ -4,9 +4,7 @@ import json
 
 import pytest
 
-import main
-
-
+from audiobaked import main
 def make_args(tmp_path, **kw):
     base = dict(output_dir=str(tmp_path / "out"), model="tiny", language=None, extract_audio=False,
                 burn=False, export_only=True, analyze=False, action_items=False, force=False,

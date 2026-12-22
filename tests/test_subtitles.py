@@ -7,10 +7,8 @@ import subprocess
 
 import pytest
 
-import main
-import subtitles as subs
-
-
+from audiobaked import main
+from audiobaked import subtitles as subs
 def words(text, start=0.0, step=0.4, gap_after=None):
     out, t = [], start
     for i, w in enumerate(text.split()):

@@ -8,8 +8,7 @@ alignment; this works for any language the model knows.
 import json
 import re
 
-import analysis
-
+from audiobaked import analysis
 BATCH = 60  # segments per request
 
 PROMPT = """You translate video subtitles into the language with code "{lang}".

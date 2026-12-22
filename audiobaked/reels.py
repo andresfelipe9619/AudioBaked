@@ -11,9 +11,8 @@ import os
 import re
 import subprocess
 
-import analysis
-import subtitles
-
+from audiobaked import analysis
+from audiobaked import subtitles
 MIN_CHAPTER_GAP = 10  # YouTube: chapters at least 10 s long
 MAX_CHAPTERS = 30
 

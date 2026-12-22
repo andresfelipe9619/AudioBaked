@@ -21,8 +21,7 @@ import json
 import os
 import re
 
-import analysis
-
+from audiobaked import analysis
 LABEL_RE = re.compile(r"^(SPEAKER_\d+)(?=:)", re.MULTILINE)
 MAX_NAME_CHARS = 40
 GUESS_SAMPLE_CHARS = 20_000

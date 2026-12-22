@@ -149,7 +149,7 @@ def chat(client, model, instructions, content):
             {"role": "user", "content": content},
         ],
     )
-    import costs  # here, not at the top: costs imports this module
+    from audiobaked import costs  # here, not at the top: costs imports this module
     costs.record(response)
     return (response.choices[0].message.content or "").strip()
 

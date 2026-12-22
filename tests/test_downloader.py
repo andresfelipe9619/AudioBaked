@@ -3,9 +3,7 @@ import os
 
 import pytest
 
-import downloader
-
-
+from audiobaked import downloader
 @pytest.mark.parametrize("value, expected", [
     ("https://www.instagram.com/reel/abc/", True),
     ("HTTP://example.com", True),

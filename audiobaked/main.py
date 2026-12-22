@@ -2,23 +2,22 @@ import os
 import argparse
 import json
 import subprocess
-import whisperx
 import gc
-import torch
 
 from rich.console import Console
 from dotenv import load_dotenv
 
 from openai import OpenAI
 
-import actions as actions_lib
-import analysis as analysis_lib
-import costs as costs_lib
-import reels as reels_lib
-import translate as translate_lib
-import speakers as speakers_lib
-import subtitles as subtitles_lib
-from downloader import add_download_args, collect_inputs, downloaded, is_url
+from audiobaked import __version__
+from audiobaked import actions as actions_lib
+from audiobaked import analysis as analysis_lib
+from audiobaked import costs as costs_lib
+from audiobaked import reels as reels_lib
+from audiobaked import translate as translate_lib
+from audiobaked import speakers as speakers_lib
+from audiobaked import subtitles as subtitles_lib
+from audiobaked.downloader import add_download_args, collect_inputs, downloaded, is_url
 
 load_dotenv()
 
@@ -127,6 +126,9 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
             HF_TOKEN='your_token_here'
         """)
 
+    import torch  # heavy: imported only when transcribing
+    import whisperx
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     compute_type = "float16" if torch.cuda.is_available() else "int8"
     
@@ -179,7 +181,6 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
     return subs["srt"], txt_path, "\n".join(lines), basename
 
 
-format_time = subtitles_lib.format_srt_time  # kept for older imports
 
 
 def has_video(path):
@@ -701,6 +702,7 @@ def process_url(url, args):
 def main():
     parser = argparse.ArgumentParser(description="🍃 AudioBaked: Transcribe, burn, and analyze audio & video files or URLs.")
 
+    parser.add_argument("--version", action="version", version=f"audiobaked {__version__}")
     parser.add_argument("file", nargs='*', default=None,
                         help="Path(s) to video/audio files, or URLs (Instagram, YouTube, TikTok...)")
     parser.add_argument("--extract-audio", action="store_true", help="Extract audio from video before processing")

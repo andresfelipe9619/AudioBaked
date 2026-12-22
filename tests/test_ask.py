@@ -2,10 +2,8 @@
 import json
 from types import SimpleNamespace
 
-import ask
-import subtitles as subs
-
-
+from audiobaked import ask
+from audiobaked import subtitles as subs
 def recording(root, name, lines, timed=True, speakers=None, title=None):
     folder = root / name
     folder.mkdir(parents=True)

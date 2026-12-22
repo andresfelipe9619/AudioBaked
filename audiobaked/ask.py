@@ -17,9 +17,8 @@ import re
 import unicodedata
 from collections import Counter
 
-import analysis
-import reels
-
+from audiobaked import analysis
+from audiobaked import reels
 PASSAGE_CHARS = 700
 STOPWORDS = set("""
 a al algo and are as at be but by de del do el en es esa ese eso esta este esto for from fue

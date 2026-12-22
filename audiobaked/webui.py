@@ -27,12 +27,11 @@ from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 from werkzeug.utils import secure_filename
 
-import analysis
-import ask as ask_lib
-import subtitles
-import translate
-import speakers
-
+from audiobaked import analysis
+from audiobaked import ask as ask_lib
+from audiobaked import subtitles
+from audiobaked import translate
+from audiobaked import speakers
 load_dotenv()  # before the first page load, so the page sees OPENAI_API_KEY etc.
 
 MODELS = ["tiny", "base", "small", "medium", "large-v2", "large-v3"]
@@ -54,7 +53,7 @@ _pipeline = None  # main.py, imported lazily so the page loads before torch/whis
 def get_pipeline():
     global _pipeline
     if _pipeline is None:
-        import main
+        from audiobaked import main
         _pipeline = main
     return _pipeline
 

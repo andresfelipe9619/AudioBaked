@@ -4,8 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import analysis
-
+from audiobaked import analysis
 BUILT_IN = {"general", "meeting", "client-call", "interview", "podcast", "lecture", "reel"}
 
 
@@ -54,8 +53,7 @@ def test_personal_presets_dir_adds_and_overrides(monkeypatch, tmp_path):
 
 
 def test_main_analysis_uses_the_preset(monkeypatch, tmp_path):
-    import main
-
+    from audiobaked import main
     sent = {}
 
     def create(model, messages):
@@ -72,8 +70,7 @@ def test_main_analysis_uses_the_preset(monkeypatch, tmp_path):
 
 
 def test_main_cli_rejects_unknown_preset_and_lists_presets(monkeypatch, capsys):
-    import main
-
+    from audiobaked import main
     monkeypatch.setattr("sys.argv", ["main.py", "x.mp3", "--preset", "nope"])
     with pytest.raises(SystemExit):
         main.main()
@@ -84,3 +81,15 @@ def test_main_cli_rejects_unknown_preset_and_lists_presets(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["main.py", "--list-presets"])
     main.main()
     assert any("client-call" in line for line in printed)
+
+
+def test_package_data_and_version(monkeypatch, capsys):
+    import os
+    import pytest
+    import audiobaked
+    from audiobaked import analysis, main
+    assert os.path.dirname(analysis.PROMPTS_DIR) == os.path.dirname(audiobaked.__file__)
+    monkeypatch.setattr("sys.argv", ["audiobaked", "--version"])
+    with pytest.raises(SystemExit):
+        main.main()
+    assert capsys.readouterr().out.strip() == f"audiobaked {audiobaked.__version__}"

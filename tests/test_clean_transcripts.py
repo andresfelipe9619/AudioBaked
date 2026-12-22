@@ -1,9 +1,7 @@
 """clean_transcripts.py: entity fixes and paragraph reflow."""
 import json
 
-import clean_transcripts as ct
-
-
+from audiobaked import clean_transcripts as ct
 def test_load_fixes(tmp_path):
     f = tmp_path / "fixes.json"
     f.write_text(json.dumps([{"pattern": r"\bsuper base\b", "replacement": "Supabase", "why": "tool"}]))

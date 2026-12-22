@@ -4,10 +4,8 @@ import json
 
 import pytest
 
-import main
-import subtitles as subs
-
-
+from audiobaked import main
+from audiobaked import subtitles as subs
 def test_ass_color():
     assert subs.ass_color("#FFE500") == "&H0000E5FF"
     assert subs.ass_color("112233", alpha=0x80) == "&H80332211"

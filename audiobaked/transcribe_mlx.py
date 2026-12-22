@@ -23,11 +23,10 @@ import argparse
 import json
 import os
 
-import mlx_whisper
 from dotenv import load_dotenv
 from rich.console import Console
 
-from downloader import add_download_args, collect_inputs, downloaded, is_url
+from audiobaked.downloader import add_download_args, collect_inputs, downloaded, is_url
 
 load_dotenv()
 
@@ -67,18 +66,15 @@ def build_decode_kwargs(initial_prompt, language="es"):
     )
 
 
-def format_time(seconds):
-    hrs = int(seconds // 3600)
-    mins = int((seconds % 3600) // 60)
-    secs = int(seconds % 60)
-    millis = int((seconds - int(seconds)) * 1000)
-    return f"{hrs:02}:{mins:02}:{secs:02},{millis:03}"
+from audiobaked.subtitles import format_srt_time as format_time  # noqa: E402  (shared helper)
 
 
 def transcribe(path, output_dir, decode_kwargs):
     basename = os.path.splitext(os.path.basename(path))[0]
     exec_dir = os.path.join(output_dir, basename)
     os.makedirs(exec_dir, exist_ok=True)
+
+    import mlx_whisper  # Apple Silicon only: imported when transcribing, so --help works anywhere
 
     console.print(f"🎤 [bold cyan]{basename}[/bold cyan] — large-v3 (mlx, {decode_kwargs['language']})...")
     result = mlx_whisper.transcribe(
