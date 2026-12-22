@@ -475,6 +475,7 @@ def output_paths(execution_dir, basename):
         "segments": path("_segments.json"),
         "burn_ass": path("_burn.ass"),
         "clean_audio": path("_clean.wav"),
+        "listen": path("_listen.m4a"),
         "chapters": path("_chapters.txt"),
         "clips": path("_clips.json"),
         "clips_dir": path("_clips"),
@@ -636,6 +637,11 @@ def process_file(input_path, args, source_video=None):
             _, _, transcript, _ = transcribe(source, args.model, execution_dir, args.language,
                                              speaker_hints(args), vocabulary_options(args), subtitle_options(args))
 
+    if getattr(args, "listen_copy", False) and not os.path.isfile(paths["listen"]):
+        try:
+            audio_lib.listen_copy(input_path, paths["listen"])
+        except (OSError, subprocess.CalledProcessError) as e:
+            console.print(f"⚠️ [yellow]No listening copy for the editor:[/yellow] {e}")
     return finish(execution_dir, basename, transcript, args, source_video or input_path)
 
 
@@ -720,6 +726,8 @@ def main():
                         help="Reduce noise and even out loudness before transcribing: light (default) or strong")
     parser.add_argument("--keep-clean-audio", action="store_true",
                         help="Also save the cleaned audio as <name>_clean.wav, to listen to it")
+    parser.add_argument("--listen-copy", action="store_true",
+                        help="Save a small <name>_listen.m4a, so the web UI's transcript editor can play the audio")
     parser.add_argument("--export-only", action="store_true", help="Only export the transcript (.srt and .txt)")
     parser.add_argument("--analyze", action="store_true", help="Send transcript to OpenAI for analysis")
     parser.add_argument("--action-items", action="store_true",
