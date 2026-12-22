@@ -80,7 +80,7 @@ def test_karaoke_ass():
     ass = subs.to_ass(cues)
     assert "[Events]" in ass and "SPEAKER_00" not in ass
     lines = [l for l in ass.splitlines() if l.startswith("Dialogue:")]
-    assert lines[0] == "Dialogue: 0,0:00:01.00,0:00:01.75,Default,,0,0,0,,{\\kf40}hola\\N{\\kf35}(raro)"
+    assert lines[0] == "Dialogue: 0,0:00:01.00,0:00:01.75,Karaoke,,0,0,0,,{\\kf40}hola\\N{\\kf35}(raro)"
     assert lines[1].endswith("{\\kf35}mundo")
 
 

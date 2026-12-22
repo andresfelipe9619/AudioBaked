@@ -179,6 +179,55 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
 format_time = subtitles_lib.format_srt_time  # kept for older imports
 
 
+def video_size(path):
+    """(width, height) of a video, or (1920, 1080) if ffprobe can't tell."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+             "-of", "csv=p=0:s=x", path], capture_output=True, text=True, check=True).stdout.strip()
+        width, height = (int(x) for x in out.splitlines()[0].split("x")[:2])
+        return width, height
+    except (OSError, subprocess.CalledProcessError, ValueError, IndexError):
+        return 1920, 1080
+
+
+def subtitle_style(args):
+    size = getattr(args, "font_size", None)
+    return subtitles_lib.resolve_style(
+        getattr(args, "subtitle_style", None) or os.getenv("AUDIOBAKED_SUBTITLE_STYLE") or "default",
+        font=getattr(args, "font", None),
+        size=size / 1080 if size else None,
+        color=getattr(args, "subtitle_color", None),
+        highlight=getattr(args, "highlight_color", None),
+        position=getattr(args, "subtitle_position", None),
+        labels=getattr(args, "speaker_labels", None),
+    )
+
+
+def styled_cues(paths, execution_dir, args, style):
+    """Cues for burning, from the saved segments, with speaker names applied."""
+    segments = subtitles_lib.load_segments(paths["segments"])
+    cues = subtitles_lib.build_cues(segments, getattr(args, "max_line_chars", None) or style["max_chars"],
+                                    getattr(args, "max_lines", None) or subtitles_lib.DEFAULT_MAX_LINES)
+    names_path = os.path.join(execution_dir, "speakers.json")
+    if os.path.isfile(names_path):
+        cues = subtitles_lib.rename_speakers(cues, speakers_lib.load_names_file(names_path))
+    return cues
+
+
+def burn_styled(video_path, paths, execution_dir, args):
+    """Burn subtitles in the chosen style. Falls back to the plain .srt/.ass for older runs."""
+    if not os.path.isfile(paths["segments"]):
+        karaoke = getattr(args, "karaoke", False) and os.path.isfile(paths["ass"])
+        return burn_subtitles(video_path, paths["ass"] if karaoke else paths["srt"], execution_dir)
+    style = subtitle_style(args)
+    ass = subtitles_lib.to_ass(styled_cues(paths, execution_dir, args, style), style, video_size(video_path),
+                               karaoke=bool(getattr(args, "karaoke", False)), labels=style["labels"])
+    with open(paths["burn_ass"], "w", encoding="utf-8") as f:
+        f.write(ass)
+    return burn_subtitles(video_path, paths["burn_ass"], execution_dir)
+
+
 def burn_subtitles(video_path, srt_path, output_dir=None):
     basename = os.path.splitext(os.path.basename(video_path))[0]
     output_file = f"{basename}_subtitled.mp4"
@@ -293,6 +342,7 @@ def output_paths(execution_dir, basename):
         "vtt": path(".vtt"),
         "ass": path(".ass"),
         "segments": path("_segments.json"),
+        "burn_ass": path("_burn.ass"),
         "video": path("_subtitled.mp4"),
         "analysis": path("_analysis.md"),
         "actions": path("_actions.json"),
@@ -320,8 +370,7 @@ def finish(execution_dir, basename, transcript, args, video_path=None):
         if already_done(paths["video"], args):
             skipped(paths["video"])
         elif video_path:
-            karaoke = getattr(args, "karaoke", False) and os.path.isfile(paths["ass"])
-            burn_subtitles(video_path, paths["ass"] if karaoke else paths["srt"], execution_dir)
+            burn_styled(video_path, paths, execution_dir, args)
 
     if args.analyze:
         if already_done(paths["analysis"], args):
@@ -456,6 +505,17 @@ def main():
                       help=f"Lines per subtitle (default {subtitles_lib.DEFAULT_MAX_LINES})")
     subs.add_argument("--karaoke", action="store_true",
                       help="Also write <name>.ass with word-by-word highlighting; --burn then uses it")
+    style = parser.add_argument_group("Subtitle style (for --burn)")
+    style.add_argument("--subtitle-style", choices=list(subtitles_lib.STYLES),
+                       help="Preset: default, vertical (9:16 reels: big, uppercase, no labels), boxed, minimal "
+                            "(env: AUDIOBAKED_SUBTITLE_STYLE)")
+    style.add_argument("--font", help="Font name, e.g. 'Montserrat' (must be installed)")
+    style.add_argument("--font-size", type=int, metavar="PX", help="Font size in pixels at 1080p (scaled to the video)")
+    style.add_argument("--subtitle-color", metavar="#RRGGBB", help="Text colour")
+    style.add_argument("--highlight-color", metavar="#RRGGBB", help="Karaoke highlight colour")
+    style.add_argument("--subtitle-position", choices=list(subtitles_lib.POSITIONS), help="Where the text sits")
+    style.add_argument("--speaker-labels", action=argparse.BooleanOptionalAction, default=None,
+                       help="Show speaker names in burned subtitles (default: per style)")
     vocab = parser.add_argument_group("Vocabulary hints (names, jargon, spelling)")
     vocab.add_argument("--initial-prompt", metavar="TEXT",
                        help="Text that primes Whisper with your names and terms (env: WHISPER_INITIAL_PROMPT)")
@@ -506,6 +566,12 @@ def main():
         parser.error("--max-line-chars must be between 10 and 200")
     if args.max_lines is not None and not 1 <= args.max_lines <= 5:
         parser.error("--max-lines must be between 1 and 5")
+    if args.font_size is not None and not 8 <= args.font_size <= 300:
+        parser.error("--font-size must be between 8 and 300")
+    try:
+        subtitle_style(args)
+    except ValueError as e:
+        parser.error(str(e))
     try:
         vocabulary_options(args)
     except OSError as e:
