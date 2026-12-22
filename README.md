@@ -361,7 +361,49 @@ AudioBaked/
 
 ---
 
-## 💬 Future Ideas
+## 🗺️ Roadmap
+
+Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
+
+### ⏭️ Next up
+1. [ ] **Chunked analysis:** split long transcripts, analyze each chunk, then merge into one report (today only the first 8,000 characters are analyzed).
+2. [ ] **Configurable analysis model:** `--analysis-model` and env vars instead of the hard-coded `o4-mini` and OpenAI organization ID; optionally other AI providers.
+3. [ ] **Speaker names:** map `SPEAKER_00` → a real name with `--speakers "Ana,Luis"` or a `speakers.json`, or let the AI infer names from the conversation.
+4. [ ] **Speaker count hints:** `--min-speakers` / `--max-speakers` (supported by WhisperX), a big win for two-person interviews.
+5. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
+
+### 🔧 Foundations
+- [ ] **Per-platform requirements:** move `mlx-whisper` to `requirements-mlx.txt` (or a platform marker) so `pip install` works on Linux and Windows.
+- [ ] **Skip finished work:** don't re-transcribe when outputs already exist in `output/`; add `--force` to redo.
+- [ ] **Tests and CI:** pytest suite with WhisperX/OpenAI stubbed, run on GitHub Actions.
+- [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
+- [ ] **Docker image:** `ffmpeg` + WhisperX preinstalled, one command to run.
+
+### 🎙️ Transcription quality
+- [ ] **Vocabulary hints in `main.py`:** `--initial-prompt` / `--initial-prompt-file` like `transcribe_mlx.py`, passed to WhisperX.
+- [ ] **Translation:** `--translate en` via Whisper's translate task or AI translation of the `.srt`, for multi-language subtitles.
+- [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
+- [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
+
+### 🎬 Reels & short video
+- [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
+- [ ] **Subtitle styling:** font, size, colour and position for `--burn`, with a vertical 9:16 preset.
+- [ ] **Highlight clips:** the AI picks the best 30–60 s moments and `ffmpeg` cuts them with burned-in subtitles.
+- [ ] **YouTube chapters:** timestamped chapters ready to paste into a video description.
+
+### 🧠 Analysis
+- [ ] **Structured action items:** JSON output with owner and due date, exportable to Notion, Trello or a calendar.
+- [ ] **Ask your recordings:** search or ask questions across everything in `output/` ("what did the client say about the budget?").
+- [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
+
+### 🖱️ Web UI & workflow
+- [ ] **Live logs:** stream the pipeline's progress into the job card.
+- [ ] **Persistent jobs:** keep the job list across server restarts.
+- [ ] **Transcript editor:** rename speakers and fix text in the browser while listening to the audio.
+- [ ] **Watch-folder mode:** `--watch ~/Zoom` processes new recordings automatically.
+
+<details>
+<summary>✅ Done</summary>
 
 - [x] Save the GPT analysis to a Markdown file.
 - [x] Add `--analyze-transcript` to analyze existing files.
@@ -369,7 +411,8 @@ AudioBaked/
 - [x] Make speaker diarization optional.
 - [x] Add a command-line flag to specify the transcription language (`--language`).
 - [x] Develop a simple web UI for drag-and-drop transcription (`webui.py`).
-- [ ] Chunk long transcripts for deeper GPT analysis (today only the first 8,000 characters are analyzed).
+
+</details>
 
 ---
 
