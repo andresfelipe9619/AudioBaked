@@ -1,0 +1,14 @@
+.git
+.env
+output/
+docs/
+tests/
+ci/
+**/__pycache__
+*.egg-info
+build/
+dist/
+cookies*.txt
+urls*.txt
+transcript_fixes.json
+*.prompt.txt

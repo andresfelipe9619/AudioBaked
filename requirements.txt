@@ -1,9 +1,9 @@
 python-dotenv
 openai
 rich
-git+https://github.com/m-bain/whisperx.git
-torch
-torchaudio
+# WhisperX pins torch; its align-torch extra adds the torchaudio build that matches it
+# (pyannote.audio imports torchaudio). An unpinned torchaudio can break the import.
+whisperx[align-torch] @ git+https://github.com/m-bain/whisperx.git
 pyannote.audio
 yt-dlp
 flask

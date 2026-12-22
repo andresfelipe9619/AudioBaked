@@ -10,8 +10,7 @@ per 1M tokens) to override them for any model, including other providers'.
 """
 import os
 
-import analysis
-
+from audiobaked import analysis
 PRICES_UPDATED = "2025"
 # model prefix -> (input, output) USD per 1M tokens. Longest matching prefix wins.
 PRICES = {

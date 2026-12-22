@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "audiobaked"
+dynamic = ["version"]
+description = "Transcribe, subtitle and analyze audio & video files or links, with speaker diarization."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "python-dotenv",
+    "openai",
+    "rich",
+    "yt-dlp",
+    "flask",
+]
+
+[project.optional-dependencies]
+# The WhisperX pipeline (main.py transcription). Not needed for analysis, ask or the tests.
+whisperx = [
+    # align-torch adds the torchaudio that matches WhisperX's torch pin.
+    "whisperx[align-torch] @ git+https://github.com/m-bain/whisperx.git",
+    "pyannote.audio",
+]
+# Apple Silicon transcription (transcribe_mlx.py). Add [diarize] for transcribe_mlx.py --diarize.
+mlx = ["mlx-whisper; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+diarize = ["pyannote.audio", "torchaudio"]
+dev = ["pytest"]
+
+[project.scripts]
+audiobaked = "audiobaked.main:main"
+audiobaked-web = "audiobaked.webui:main"
+audiobaked-ask = "audiobaked.ask:main"
+audiobaked-speakers = "audiobaked.speakers:main"
+audiobaked-clean = "audiobaked.clean_transcripts:main"
+audiobaked-mlx = "audiobaked.transcribe_mlx:main"
+
+[project.urls]
+Homepage = "https://github.com/andresfelipe9619/AudioBaked"
+
+[tool.setuptools]
+packages = ["audiobaked", "audiobaked.prompts", "audiobaked.templates"]
+
+[tool.setuptools.dynamic]
+version = { attr = "audiobaked.__version__" }
+
+[tool.setuptools.package-data]
+"audiobaked.prompts" = ["*.md"]
+"audiobaked.templates" = ["*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

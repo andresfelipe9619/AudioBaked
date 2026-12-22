@@ -6,9 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import actions
-
-
+from audiobaked import actions
 class FakeClient:
     def __init__(self, replies):
         self.replies = list(replies) if isinstance(replies, list) else None
@@ -89,8 +87,7 @@ def test_writers(tmp_path):
 
 
 def test_main_writes_both_files(monkeypatch, tmp_path):
-    import main
-
+    from audiobaked import main
     client = FakeClient('{"action_items": [{"task": "Send the proposal", "owner": "Ana", "due": "Friday"}]}')
     monkeypatch.setattr(main, "OPENAI_API_KEY", "x")
     monkeypatch.setattr(main, "get_client", lambda: client)
@@ -102,7 +99,7 @@ def test_main_writes_both_files(monkeypatch, tmp_path):
 
 
 def test_main_skips_without_key(monkeypatch, tmp_path):
-    import main
+    from audiobaked import main
     monkeypatch.setattr(main, "OPENAI_API_KEY", None)
     assert main.extract_action_items("x", "call", str(tmp_path)) is None
     assert not list(tmp_path.iterdir())

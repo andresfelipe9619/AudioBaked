@@ -12,8 +12,7 @@ import csv
 import json
 import re
 
-import analysis
-
+from audiobaked import analysis
 FIELDS = ["task", "owner", "due", "priority", "notes"]
 PRIORITIES = {"high", "medium", "low"}
 

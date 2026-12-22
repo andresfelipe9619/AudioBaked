@@ -5,12 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import analysis
-import costs
-import main
-import subtitles as subs
-
-
+from audiobaked import analysis
+from audiobaked import costs
+from audiobaked import main
+from audiobaked import subtitles as subs
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     for var in ("AUDIOBAKED_PRICE_IN", "AUDIOBAKED_PRICE_OUT", "OPENAI_BASE_URL", "AUDIOBAKED_CHUNK_CHARS"):

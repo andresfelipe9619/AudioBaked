@@ -3,7 +3,7 @@ import argparse
 
 import pytest
 
-import main
+from audiobaked import main
 import whisperx
 
 

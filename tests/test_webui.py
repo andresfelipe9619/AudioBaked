@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("flask")
 
-import webui  # noqa: E402
+from audiobaked import webui  # noqa: E402
 
 
 @pytest.fixture

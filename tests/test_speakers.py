@@ -5,8 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import speakers
-
+from audiobaked import speakers
 TXT = "SPEAKER_01: Hola, soy Ana.\nSPEAKER_00: Hola Ana, yo soy Luis.\nSPEAKER_01: Empecemos.\n"
 SRT = ("1\n00:00:00,000 --> 00:00:01,000\nSPEAKER_01: Hola, soy Ana.\n\n"
        "2\n00:00:01,000 --> 00:00:02,000\nSPEAKER_00: Hola Ana, yo soy Luis.\n\n")
@@ -117,8 +116,7 @@ def test_cli_renames_in_place(tmp_path, monkeypatch, capsys):
 # --- main.py integration ------------------------------------------------------
 
 def test_main_names_speakers_after_transcription(tmp_path):
-    import main
-
+    from audiobaked import main
     txt, srt = tmp_path / "call.txt", tmp_path / "call.srt"
     txt.write_text(TXT, encoding="utf-8")
     srt.write_text(SRT, encoding="utf-8")
@@ -131,13 +129,13 @@ def test_main_names_speakers_after_transcription(tmp_path):
 
 
 def test_main_without_name_options_changes_nothing(tmp_path):
-    import main
+    from audiobaked import main
     assert main.name_speakers(TXT, [], str(tmp_path), SimpleNamespace()) == TXT
     assert not (tmp_path / "speakers.json").exists()
 
 
 def test_main_cli_rejects_bad_names_before_transcribing(monkeypatch, capsys):
-    import main
+    from audiobaked import main
     monkeypatch.setattr("sys.argv", ["main.py", "x.mp3", "--speaker-names", "SPEAKER_00=Luis,Ana"])
     with pytest.raises(SystemExit):
         main.main()
@@ -145,7 +143,7 @@ def test_main_cli_rejects_bad_names_before_transcribing(monkeypatch, capsys):
 
 
 def test_sibling_files_include_vtt(tmp_path):
-    import speakers as sp
+    from audiobaked import speakers as sp
     for ext in (".txt", ".srt", ".vtt", ".ass"):
         (tmp_path / f"call{ext}").write_text("SPEAKER_00: hola\n", encoding="utf-8")
     found = sp.sibling_files(str(tmp_path / "call.txt"))

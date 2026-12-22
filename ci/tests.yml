@@ -28,3 +28,5 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q tests
+      - name: Package installs and its command starts
+        run: pip install --no-deps . && cd /tmp && audiobaked --version
