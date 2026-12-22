@@ -247,7 +247,7 @@ function renderJob(job) {
   node.dataset.id = job.id;
   if (job.status === "failed" || job.status === "interrupted") node.append(el("div", { className: `meta ${job.status}`, textContent: job.error }));
   if (job.status === "running") node.append(el("pre", { className: "log", textContent: (job.log || []).join("\n") || "Starting…" }));
-  else if (finished && job.log && job.log.length) node.append(el("details", {}, el("summary", { textContent: `Log (${job.log.length} lines)` }), el("pre", { className: "log", textContent: job.log.join("\n") })));
+  else if (finished && job.log && job.log.length) node.append(el("details", {}, el("summary", { textContent: `Log (${job.log.length} line${job.log.length === 1 ? "" : "s"})` }), el("pre", { className: "log", textContent: job.log.join("\n") })));
   if (job.status === "done") {
     const pre = el("pre", { hidden: true });
     const links = job.files.map((name) => {

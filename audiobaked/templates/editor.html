@@ -104,7 +104,7 @@ function markDirty() {
 function labelName(label) { return (data.names[label] || "").trim(); }
 
 function speakerOptions(select, value) {
-  select.replaceChildren(...data.labels.map((l) => el("option", { value: l, textContent: labelName(l) ? `${labelName(l)} (${l})` : l, selected: l === value })));
+  select.replaceChildren(...data.labels.map((l) => el("option", { value: l, textContent: labelName(l) || l, title: l, selected: l === value })));
 }
 
 function render() {

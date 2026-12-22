@@ -48,6 +48,7 @@ PREVIEW_SUFFIXES = (".txt", ".md", ".srt", ".vtt", ".json", ".csv")
 PREVIEW_MAX_CHARS = 200_000
 JOBS_FILE = ".audiobaked-jobs.json"
 LOG_LINES = 300  # per job, the most recent
+LOG_SAVE_SECONDS = 5
 FINISHED = ("done", "failed", "interrupted")
 # What is saved of a job; uploads (_path, _upload_dir) are temporary and not kept.
 SAVED_KEYS = ("id", "kind", "source", "status", "options", "created_at", "started_at", "finished_at",
@@ -117,11 +118,17 @@ def load_jobs(output_dir):
         return len(_jobs)
 
 
+_last_log_save = [0.0]
+
+
 def _append_log(job_id, lines):
     with _jobs_lock:
         log = _jobs[job_id].setdefault("log", [])
         log.extend(lines)
         del log[:-LOG_LINES]
+        if time.time() - _last_log_save[0] > LOG_SAVE_SECONDS:  # so a crash keeps most of the log
+            _last_log_save[0] = time.time()
+            _save_jobs()
 
 
 class JobLog:
