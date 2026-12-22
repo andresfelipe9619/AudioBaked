@@ -94,13 +94,15 @@ def build_cues(segments, max_chars=DEFAULT_MAX_CHARS, max_lines=DEFAULT_MAX_LINE
         estimated = not words
         if estimated:  # no word timings (e.g. translated text): spread the segment's time by length
             words = _estimated_words(text, float(segment["start"]), float(segment["end"]))
+        # Estimated timings say nothing about pauses or pace: split those by length only.
+        too_long, gap = (float("inf"), float("inf")) if estimated else (max_duration, pause)
         group, first = [], len(cues)
         for word in words:
             if group:
                 candidate = " ".join(w["word"] for w in group + [word])
                 if (len(candidate) > limit or len(wrap(candidate, max_chars)) > max_lines
-                        or word["end"] - group[0]["start"] > max_duration
-                        or word["start"] - group[-1]["end"] >= pause):
+                        or word["end"] - group[0]["start"] > too_long
+                        or word["start"] - group[-1]["end"] >= gap):
                     cues.append(_cue(group, speaker, max_chars))
                     group = []
             group.append(word)
