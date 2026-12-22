@@ -21,7 +21,7 @@ def make_args(tmp_path, **kw):
 def calls(monkeypatch):
     calls = []
 
-    def transcribe(path, model, out_dir, language=None, hints=None):
+    def transcribe(path, model, out_dir, language=None, hints=None, asr_options=None):
         calls.append(("transcribe", path))
         base = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
         with open(f"{out_dir}/{base}.txt", "w", encoding="utf-8") as f:

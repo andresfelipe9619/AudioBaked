@@ -72,6 +72,10 @@
         <label class="block" for="speaker_names">Speaker names</label>
         <input type="text" id="speaker_names" name="speaker_names" placeholder="Ana, Luis (in order of appearance)" {% if not has_hf %}disabled title="Needs HF_TOKEN"{% endif %}>
       </div>
+      <div style="flex: 2 1 260px">
+        <label class="block" for="initial_prompt">Vocabulary</label>
+        <input type="text" id="initial_prompt" name="initial_prompt" maxlength="1000" placeholder="Names and terms to spell right: Supabase, Bogotá, Ana Gómez">
+      </div>
       <div style="flex: 1 1 200px">
         <label class="check"><input type="checkbox" name="guess_speaker_names" value="1" {% if not (has_hf and has_openai) %}disabled title="Needs HF_TOKEN and OPENAI_API_KEY"{% endif %}> Guess names with AI</label>
       </div>

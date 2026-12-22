@@ -74,7 +74,25 @@ def speaker_hints(args):
     return {k: v for k, v in hints.items() if v}
 
 
-def transcribe(file_path, model_size, output_dir, language=None, speaker_count=None):
+def vocabulary_options(args):
+    """WhisperX asr_options for names and jargon: initial_prompt and hotwords.
+
+    Prompt precedence: --initial-prompt-file, --initial-prompt, WHISPER_INITIAL_PROMPT."""
+    prompt = None
+    if getattr(args, "initial_prompt_file", None):
+        with open(args.initial_prompt_file, encoding="utf-8") as f:
+            prompt = f.read().strip()
+    prompt = prompt or getattr(args, "initial_prompt", None) or os.getenv("WHISPER_INITIAL_PROMPT")
+    hotwords = getattr(args, "hotwords", None) or os.getenv("WHISPER_HOTWORDS")
+    options = {}
+    if prompt and prompt.strip():
+        options["initial_prompt"] = prompt.strip()
+    if hotwords and hotwords.strip():
+        options["hotwords"] = hotwords.strip()
+    return options
+
+
+def transcribe(file_path, model_size, output_dir, language=None, speaker_count=None, asr_options=None):
     lang_label = language or "auto-detect"
     console.print(f"🎤 [bold cyan]Transcribing with WhisperX ({model_size}, language: {lang_label})...[/bold cyan]")
 
@@ -95,7 +113,10 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
     
     # 1. Transcribe with original whisper (batched)
     # Passing a language skips detection (faster, and avoids misdetection on short clips).
-    model = whisperx.load_model(model_size, device, compute_type=compute_type, language=language)
+    if asr_options:
+        console.print(f"📚 [dim]Vocabulary hints:[/dim] {', '.join(asr_options)}")
+    model = whisperx.load_model(model_size, device, compute_type=compute_type, language=language,
+                                asr_options=asr_options or None)
     audio = whisperx.load_audio(file_path)
     result = model.transcribe(audio, batch_size=16, language=language)
     if not language:
@@ -323,7 +344,8 @@ def process_file(input_path, args, source_video=None):
         transcript = read_transcript(paths["txt"])
     else:
         audio_path = extract_audio(input_path, execution_dir) if args.extract_audio else input_path
-        _, _, transcript, _ = transcribe(audio_path, args.model, execution_dir, args.language, speaker_hints(args))
+        _, _, transcript, _ = transcribe(audio_path, args.model, execution_dir, args.language,
+                                         speaker_hints(args), vocabulary_options(args))
 
     return finish(execution_dir, basename, transcript, args, source_video or input_path)
 
@@ -392,6 +414,12 @@ def main():
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
     parser.add_argument("--force", action="store_true",
                         help="Redo every step even if its output already exists (default: skip finished work)")
+    vocab = parser.add_argument_group("Vocabulary hints (names, jargon, spelling)")
+    vocab.add_argument("--initial-prompt", metavar="TEXT",
+                       help="Text that primes Whisper with your names and terms (env: WHISPER_INITIAL_PROMPT)")
+    vocab.add_argument("--initial-prompt-file", metavar="FILE", help="Read the initial prompt from a file")
+    vocab.add_argument("--hotwords", metavar="WORDS",
+                       help="Words to favour while decoding, e.g. 'Supabase, Next.js, Bogotá' (env: WHISPER_HOTWORDS)")
     speakers = parser.add_argument_group("Speaker diarization (needs HF_TOKEN)")
     speakers.add_argument("--num-speakers", type=int, metavar="N", help="Exact number of speakers, if known")
     speakers.add_argument("--min-speakers", type=int, metavar="N", help="At least N speakers")
@@ -432,6 +460,10 @@ def main():
             parser.error(f"--{name.replace('_', '-')} must be at least 1")
     if args.min_speakers and args.max_speakers and args.min_speakers > args.max_speakers:
         parser.error("--min-speakers cannot be greater than --max-speakers")
+    try:
+        vocabulary_options(args)
+    except OSError as e:
+        parser.error(f"--initial-prompt-file: {e}")
     try:  # check names up front, not after a long transcription
         speakers_lib.parse_names(args.speaker_names, [])
         if args.speaker_names_file:

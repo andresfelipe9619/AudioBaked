@@ -44,6 +44,7 @@ It ships three command-line tools and a web UI:
 - **🤖 WhisperX:** Batched Whisper transcription followed by forced alignment for accurate timestamps.
 - **🌐 Language:** Detected automatically, or set it with `--language es` (faster, and avoids misdetection on short or noisy clips).
 - **🗣️ Speaker diarization (optional):** With a Hugging Face token, every line is labelled (`SPEAKER_00`, `SPEAKER_01`, …). Without one, diarization is skipped and lines are labelled `SPEAKER_UNKNOWN` — transcription still works.
+- **📚 Vocabulary hints:** Get names, brands and jargon spelled right: `--initial-prompt "Reunión con Ana Gómez sobre Supabase"` (or `--initial-prompt-file`, `WHISPER_INITIAL_PROMPT`) primes Whisper, and `--hotwords "Supabase, Next.js"` (or `WHISPER_HOTWORDS`) favours those words while decoding. The web UI has a *Vocabulary* field.
 - **🔢 Speaker count hints:** Tell diarization how many people talk with `--num-speakers 2`, or bound it with `--min-speakers` / `--max-speakers`. This fixes the common "one speaker split in two" or "two speakers merged" mistakes.
 - **🏷️ Speaker names:** Turn `SPEAKER_00` into `Ana` with `--speaker-names "Ana,Luis"` (in order of appearance: the first voice heard is Ana), explicit pairs, a JSON file, or `--guess-speaker-names` to let the AI find names in the conversation ("Hi, I'm Ana", "thanks, Luis"). Names go into the `.txt`, `.srt`, burned-in subtitles and the analysis, and the mapping is saved as `speakers.json`.
 - **⚡ GPU when available:** Uses CUDA (`float16`) if present, otherwise CPU (`int8`).
@@ -176,7 +177,8 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
 | `AUDIOBAKED_CHUNK_CHARS`          | `main.py`, `webui.py` | Chunk size for analyzing long transcripts (default 20000).              |
-| `WHISPER_INITIAL_PROMPT`          | `transcribe_mlx.py`   | Default decoder seed prompt.                                            |
+| `WHISPER_INITIAL_PROMPT`          | all three             | Default decoder seed prompt (vocabulary hint).                          |
+| `WHISPER_HOTWORDS`                | `main.py`, `webui.py` | Default for `--hotwords`.                                               |
 
 **Analyzing with another provider:** set `OPENAI_BASE_URL` to the server's OpenAI-compatible endpoint, `OPENAI_API_KEY` to its key (any non-empty value for local servers), and pick one of its models:
 
@@ -217,6 +219,9 @@ python main.py [FILE_OR_URL ...] [options]
 | `--language`             | Spoken language code (`en`, `es`, `pt`, `fr`, …). Skips detection.                                 | auto-detect |
 | `--output-dir`           | Where results go. One subfolder is created per input.                                             | `./output` |
 | `--force`                | Redo every step, even ones whose output already exists (by default they are skipped).             | Off        |
+| `--initial-prompt`       | Text with the names and terms to spell right (env `WHISPER_INITIAL_PROMPT`).                      | —          |
+| `--initial-prompt-file`  | Read the initial prompt from a file (wins over `--initial-prompt`).                               | —          |
+| `--hotwords`             | Words to favour while decoding, e.g. `"Supabase, Next.js"` (env `WHISPER_HOTWORDS`).              | —          |
 | `--num-speakers`         | Exact number of speakers, if you know it. Needs `HF_TOKEN`.                                       | auto       |
 | `--min-speakers` / `--max-speakers` | Lower / upper bound on the number of speakers. Needs `HF_TOKEN`.                       | auto       |
 | `--speaker-names`        | `"Ana,Luis"` in order of appearance, or `"SPEAKER_01=Luis,SPEAKER_00=Ana"`.                       | —          |
@@ -484,8 +489,7 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Vocabulary hints in `main.py`:** `--initial-prompt` / `--initial-prompt-file` like `transcribe_mlx.py`, passed to WhisperX.
-2. [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
+1. [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
 
 ### 🔧 Foundations
 - [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
@@ -530,6 +534,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Per-platform requirements: `mlx-whisper` only installs on Apple Silicon.
 - [x] Structured action items (`--action-items` → JSON + CSV).
 - [x] Skip finished work (re-runs reuse transcripts; `--force` to redo).
+- [x] Vocabulary hints in `main.py` and the web UI (`--initial-prompt`, `--hotwords`).
 
 </details>
 
