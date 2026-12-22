@@ -17,6 +17,7 @@ from audiobaked import analysis as analysis_lib
 from audiobaked import costs as costs_lib
 from audiobaked import reels as reels_lib
 from audiobaked import translate as translate_lib
+from audiobaked import watch as watch_lib
 from audiobaked import speakers as speakers_lib
 from audiobaked import subtitles as subtitles_lib
 from audiobaked.downloader import add_download_args, collect_inputs, downloaded, is_url
@@ -775,6 +776,14 @@ def main():
     speakers.add_argument("--guess-speaker-names", action="store_true",
                           help="Let the AI model find names in the conversation (needs OPENAI_API_KEY)")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
+    watch = parser.add_argument_group("Watch folder")
+    watch.add_argument("--watch", metavar="DIR",
+                       help="Keep running and process each new recording that appears in DIR, with the other options")
+    watch.add_argument("--watch-interval", type=float, default=10.0, metavar="SECONDS",
+                       help="How often to look for new files (default: 10)")
+    watch.add_argument("--watch-recursive", action="store_true", help="Also watch DIR's subfolders")
+    watch.add_argument("--watch-existing", action="store_true",
+                       help="On the first run on DIR, also process the files already there")
     parser.add_argument("--preset", default=None,
                         help="Analysis prompt preset: " + ", ".join(analysis_lib.list_presets())
                              + " (default: OPENAI_SYSTEM_PROMPT, else AUDIOBAKED_PRESET, else general)")
@@ -858,6 +867,23 @@ def main():
             if args.action_items:
                 extract_action_items(transcript_text, basename, output_dir, args)
             report_usage(args)
+        return
+
+    if args.watch:
+        if args.file or args.urls:
+            parser.error("--watch takes no files or URLs: it processes what appears in the folder")
+        if not os.path.isdir(args.watch):
+            parser.error(f"--watch: not a folder: {args.watch}")
+        if args.watch_interval < 1:
+            parser.error("--watch-interval must be at least 1 second")
+
+        def process(path):
+            console.rule(os.path.basename(path))
+            process_file(path, args)
+
+        watch_lib.Watcher(args.watch, args.output_dir, process, recursive=args.watch_recursive,
+                          existing=args.watch_existing,
+                          log=lambda msg: console.print(f"👀 {msg}")).run(args.watch_interval)
         return
 
     inputs = collect_inputs(args.file, args.urls)

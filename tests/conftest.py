@@ -33,6 +33,9 @@ _stub("torch", cuda=types.SimpleNamespace(is_available=lambda: False, empty_cach
 
 if _missing("rich"):
     class _Console:
+        def __init__(self, *args, **kwargs):
+            pass
+
         def print(self, *args, **kwargs):
             pass
 
