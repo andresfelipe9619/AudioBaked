@@ -1,0 +1,15 @@
+# docker compose up --build   ->  http://127.0.0.1:7860
+services:
+  audiobaked:
+    build: .
+    image: audiobaked
+    ports:
+      - "127.0.0.1:7860:7860"   # the web UI has no login: keep it on this machine
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./output:/data/output   # results, same layout as running locally
+      - models:/models          # Whisper/pyannote models, downloaded once
+volumes:
+  models: {}
