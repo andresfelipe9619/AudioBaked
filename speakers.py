@@ -167,10 +167,10 @@ def rename_files(paths, mapping):
 
 
 def sibling_files(path):
-    """A transcript plus its .txt/.srt sibling, if present."""
+    """A transcript plus its .txt/.srt/.vtt siblings, if present."""
     stem, ext = os.path.splitext(path)
     files = [path]
-    for other in (".txt", ".srt"):
+    for other in (".txt", ".srt", ".vtt"):
         candidate = stem + other
         if other != ext.lower() and os.path.isfile(candidate):
             files.append(candidate)
