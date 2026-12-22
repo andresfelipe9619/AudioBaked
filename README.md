@@ -54,6 +54,8 @@ It ships three command-line tools and a web UI:
 - **📄 `.srt` and `.txt`** transcripts with speaker labels, in one subfolder per input.
 - **🎧 Audio extraction:** `--extract-audio` pulls the audio track into an `.mp3` before transcribing.
 - **🔥 Burned-in subtitles:** `--burn` renders a `_subtitled.mp4` copy of the video with `ffmpeg`.
+- **💬 Readable subtitles:** Using word timings, long segments are cut into short cues (2 lines of 42 characters by default, at most 7 s, split at pauses), written as `.srt` and `.vtt` (for web players and YouTube). Tune with `--max-line-chars` / `--max-lines`.
+- **🎤 Karaoke captions:** `--karaoke` also writes `<name>.ass`, where each word lights up as it's spoken, the reel style. With `--burn` it's what gets burned in.
 - **🧾 Source metadata:** For URL inputs, a `source.json` (URL, title, uploader, upload date, duration, description) is saved next to the transcript.
 
 ### Analysis
@@ -229,6 +231,9 @@ python main.py [FILE_OR_URL ...] [options]
 | `--guess-speaker-names`  | Let the AI model read names from the conversation. Needs `OPENAI_API_KEY`. Explicit names win.    | Off        |
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
+| `--karaoke`              | Also write `<name>.ass` with word-by-word highlighting; `--burn` then burns that.                  | Off        |
+| `--max-line-chars`       | Characters per subtitle line (try `32` for vertical 9:16 video).                                  | `42`       |
+| `--max-lines`            | Lines per subtitle cue.                                                                           | `2`        |
 | `--export-only`          | Only write the transcript files (`.srt`, `.txt`); never render video.                             | Off        |
 | `--analyze`              | Send the transcript to the AI model and save `<name>_analysis.md`.                                | Off        |
 | `--analyze-transcript`   | Analyze an existing `.txt` transcript instead of transcribing. The report is saved next to it.    | —          |
@@ -317,6 +322,14 @@ python main.py --analyze-transcript notes.txt --action-items
 
 In Notion, use *Import → CSV* to turn `<name>_actions.csv` into a task database.
 
+**Karaoke captions for a vertical reel:**
+
+```bash
+python main.py reel.mp4 --burn --karaoke --max-line-chars 28
+```
+
+Already transcribed it without `--karaoke`? Run the same command again: the `.ass` file is made from `<name>_segments.json`, without transcribing again (add `--force` if `_subtitled.mp4` already exists, to re-burn it).
+
 **Transcribe a reel straight from a URL (media deleted afterwards):**
 
 ```bash
@@ -343,8 +356,10 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 
 | File                       | Created when                                    |
 |----------------------------|-------------------------------------------------|
-| `<name>.srt`               | Always — subtitles with speaker labels.         |
+| `<name>.srt` / `<name>.vtt` | Always — subtitles with speaker labels, split into readable cues. |
 | `<name>.txt`               | Always — one `SPEAKER: text` line per segment.  |
+| `<name>_segments.json`     | Always — timed segments and words, used to re-make subtitles without re-transcribing. |
+| `<name>.ass`               | `--karaoke` — word-highlighted subtitles.       |
 | `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
 | `<name>.mp3`               | `--extract-audio`                               |
 | `<name>_subtitled.mp4`     | `--burn`                                        |
@@ -371,6 +386,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
+- *Karaoke subtitles* adds the word-highlighted `.ass` file, and burns it in when *Burn subtitles* is on.
 - Re-uploading a file that was already processed reuses its transcript; tick *Redo if already done* to start over.
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
@@ -456,6 +472,7 @@ python main.py --analyze-transcript output/meeting/meeting.clean.txt
 ```
 AudioBaked/
 ├── main.py               # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
+├── subtitles.py          # Readable .srt/.vtt cues and karaoke .ass from word timings
 ├── analysis.py           # Transcript analysis, with chunking for long transcripts
 ├── webui.py              # Local drag-and-drop web UI on top of main.py (Flask)
 ├── templates/index.html  # The web UI page
@@ -489,25 +506,24 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
+1. [ ] **Subtitle styling:** font, size, colour and position for `--burn`, with a vertical 9:16 preset.
+2. [ ] **Translation:** `--translate en` via Whisper's translate task or AI translation of the `.srt`, for multi-language subtitles.
+3. [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
 
 ### 🔧 Foundations
 - [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
 - [ ] **Docker image:** `ffmpeg` + WhisperX preinstalled, one command to run.
 
 ### 🎙️ Transcription quality
-- [ ] **Translation:** `--translate en` via Whisper's translate task or AI translation of the `.srt`, for multi-language subtitles.
 - [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
 - [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
 
 ### 🎬 Reels & short video
-- [ ] **Subtitle styling:** font, size, colour and position for `--burn`, with a vertical 9:16 preset.
 - [ ] **Highlight clips:** the AI picks the best 30–60 s moments and `ffmpeg` cuts them with burned-in subtitles.
 - [ ] **YouTube chapters:** timestamped chapters ready to paste into a video description.
 
 ### 🧠 Analysis
 - [ ] **Ask your recordings:** search or ask questions across everything in `output/` ("what did the client say about the budget?").
-- [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
 
 ### 🖱️ Web UI & workflow
 - [ ] **Live logs:** stream the pipeline's progress into the job card.
@@ -535,6 +551,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Structured action items (`--action-items` → JSON + CSV).
 - [x] Skip finished work (re-runs reuse transcripts; `--force` to redo).
 - [x] Vocabulary hints in `main.py` and the web UI (`--initial-prompt`, `--hotwords`).
+- [x] Better subtitles: readable cues, `.vtt`, karaoke `.ass` (`--karaoke`).
 
 </details>
 

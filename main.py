@@ -14,6 +14,7 @@ from openai import OpenAI
 import actions as actions_lib
 import analysis as analysis_lib
 import speakers as speakers_lib
+import subtitles as subtitles_lib
 from downloader import add_download_args, collect_inputs, downloaded, is_url
 
 load_dotenv()
@@ -92,7 +93,22 @@ def vocabulary_options(args):
     return options
 
 
-def transcribe(file_path, model_size, output_dir, language=None, speaker_count=None, asr_options=None):
+def subtitle_options(args):
+    return {
+        "max_chars": getattr(args, "max_line_chars", None) or subtitles_lib.DEFAULT_MAX_CHARS,
+        "max_lines": getattr(args, "max_lines", None) or subtitles_lib.DEFAULT_MAX_LINES,
+        "karaoke": bool(getattr(args, "karaoke", False)),
+    }
+
+
+def write_subtitles(segments, base_path, options=None):
+    options = options or subtitle_options(None)
+    cues = subtitles_lib.build_cues(segments, options["max_chars"], options["max_lines"])
+    return subtitles_lib.write_all(cues, base_path, karaoke=options["karaoke"])
+
+
+def transcribe(file_path, model_size, output_dir, language=None, speaker_count=None, asr_options=None,
+               sub_options=None):
     lang_label = language or "auto-detect"
     console.print(f"🎤 [bold cyan]Transcribing with WhisperX ({model_size}, language: {lang_label})...[/bold cyan]")
 
@@ -145,31 +161,22 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
         result = whisperx.assign_word_speakers(diarize_segments, result)
 
     basename = os.path.splitext(os.path.basename(file_path))[0]
-    srt_path = os.path.join(output_dir, f"{basename}.srt")
-    txt_path = os.path.join(output_dir, f"{basename}.txt")
+    base_path = os.path.join(output_dir, basename)
+    txt_path = base_path + ".txt"
 
-    transcript_for_analysis = []
-    with open(srt_path, "w", encoding="utf-8") as srt_file, open(txt_path, "w", encoding="utf-8") as txt_file:
-        for i, segment in enumerate(result['segments']):
-            start, end, text = segment['start'], segment['end'], segment['text'].strip()
-            speaker = segment.get('speaker', 'SPEAKER_UNKNOWN')
-            line = f"{speaker}: {text}"
-            srt_file.write(f"{i + 1}\n{format_time(start)} --> {format_time(end)}\n{line}\n\n")
-            txt_file.write(f"{line}\n")
-            transcript_for_analysis.append(line)
+    segments = [s for s in result["segments"] if str(s.get("text", "")).strip()]
+    lines = [f"{s.get('speaker', 'SPEAKER_UNKNOWN')}: {s['text'].strip()}" for s in segments]
+    with open(txt_path, "w", encoding="utf-8") as txt_file:
+        txt_file.write("".join(f"{line}\n" for line in lines))
+    subtitles_lib.save_segments(segments, base_path + "_segments.json")
+    subs = write_subtitles(segments, base_path, sub_options)
 
-    full_transcript = "\n".join(transcript_for_analysis)
-
-    console.print(f"✅ [bold green]Transcript saved to {srt_path} and {txt_path}[/bold green]")
-    return srt_path, txt_path, full_transcript, basename
+    console.print(f"✅ [bold green]Transcript saved to {txt_path}, {subs['srt']} and {subs['vtt']}"
+                  + (f" (karaoke: {subs['ass']})" if "ass" in subs else "") + "[/bold green]")
+    return subs["srt"], txt_path, "\n".join(lines), basename
 
 
-def format_time(seconds):
-    hrs = int(seconds // 3600)
-    mins = int((seconds % 3600) // 60)
-    secs = int(seconds % 60)
-    millis = int((seconds - int(seconds)) * 1000)
-    return f"{hrs:02}:{mins:02}:{secs:02},{millis:03}"
+format_time = subtitles_lib.format_srt_time  # kept for older imports
 
 
 def burn_subtitles(video_path, srt_path, output_dir=None):
@@ -180,7 +187,8 @@ def burn_subtitles(video_path, srt_path, output_dir=None):
     console.print("🔥 [bold orange3]Burning subtitles with ffmpeg...[/bold orange3]")
     subprocess.run([
         # -y: overwrite an earlier render (without it ffmpeg waits for an answer we never see)
-        "ffmpeg", "-y", "-i", video_path, "-vf", f"subtitles={srt_path}", "-c:a", "copy", output_path
+        "ffmpeg", "-y", "-i", video_path, "-vf", f"subtitles={subtitles_lib.ffmpeg_filter_path(srt_path)}",
+        "-c:a", "copy", output_path
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     console.print(f"🎬 [bold green]Final video:[/bold green] {output_path}")
@@ -282,6 +290,9 @@ def output_paths(execution_dir, basename):
     return {
         "txt": path(".txt"),
         "srt": path(".srt"),
+        "vtt": path(".vtt"),
+        "ass": path(".ass"),
+        "segments": path("_segments.json"),
         "video": path("_subtitled.mp4"),
         "analysis": path("_analysis.md"),
         "actions": path("_actions.json"),
@@ -300,7 +311,8 @@ def wants_burn(args):
 def finish(execution_dir, basename, transcript, args, video_path=None):
     """Everything after transcription: speaker names, burn-in, analysis, action items."""
     paths = output_paths(execution_dir, basename)
-    transcript = name_speakers(transcript, [paths["txt"], paths["srt"]], execution_dir, args)
+    named = [p for p in (paths["txt"], paths["srt"], paths["vtt"]) if os.path.isfile(p)]
+    transcript = name_speakers(transcript, named, execution_dir, args)
 
     if args.export_only:
         console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
@@ -308,7 +320,8 @@ def finish(execution_dir, basename, transcript, args, video_path=None):
         if already_done(paths["video"], args):
             skipped(paths["video"])
         elif video_path:
-            burn_subtitles(video_path, paths["srt"], execution_dir)
+            karaoke = getattr(args, "karaoke", False) and os.path.isfile(paths["ass"])
+            burn_subtitles(video_path, paths["ass"] if karaoke else paths["srt"], execution_dir)
 
     if args.analyze:
         if already_done(paths["analysis"], args):
@@ -342,12 +355,33 @@ def process_file(input_path, args, source_video=None):
     if already_done(paths["txt"], args) and os.path.isfile(paths["srt"]):
         skipped(paths["txt"])
         transcript = read_transcript(paths["txt"])
+        fill_missing_subtitles(paths, execution_dir, args)
     else:
         audio_path = extract_audio(input_path, execution_dir) if args.extract_audio else input_path
         _, _, transcript, _ = transcribe(audio_path, args.model, execution_dir, args.language,
-                                         speaker_hints(args), vocabulary_options(args))
+                                         speaker_hints(args), vocabulary_options(args), subtitle_options(args))
 
     return finish(execution_dir, basename, transcript, args, source_video or input_path)
+
+
+def fill_missing_subtitles(paths, execution_dir, args):
+    """On a re-run, write subtitle files the first run didn't make (.vtt, karaoke .ass)
+    from the saved segments, keeping speaker names given earlier."""
+    wanted = ["vtt"] + (["ass"] if getattr(args, "karaoke", False) else [])
+    if all(os.path.isfile(paths[k]) for k in wanted) or not os.path.isfile(paths["segments"]):
+        return
+    tmp_base = paths["txt"][:-len(".txt")] + ".regen"
+    made = write_subtitles(subtitles_lib.load_segments(paths["segments"]), tmp_base, subtitle_options(args))
+    names_path = os.path.join(execution_dir, "speakers.json")
+    mapping = speakers_lib.load_names_file(names_path) if os.path.isfile(names_path) else {}
+    for kind, tmp in made.items():
+        if kind in wanted and not os.path.isfile(paths[kind]):
+            os.replace(tmp, paths[kind])
+            if mapping:
+                speakers_lib.rename_files([paths[kind]], mapping)
+            console.print(f"📝 [green]Subtitles added:[/green] {paths[kind]}")
+        elif os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def find_previous_run(url, output_dir):
@@ -374,6 +408,7 @@ def process_url(url, args):
         burn_pending = wants_burn(args) and not os.path.isfile(paths["video"])
         if os.path.isfile(paths["txt"]) and os.path.isfile(paths["srt"]) and not burn_pending:
             console.print(f"⏭️  [dim]Already transcribed:[/dim] {url} → {previous} [dim](no download needed)[/dim]")
+            fill_missing_subtitles(paths, previous, args)
             return finish(previous, basename, read_transcript(paths["txt"]), args)
 
     # Burning subtitles needs the video; everything else only needs the audio.
@@ -414,6 +449,13 @@ def main():
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
     parser.add_argument("--force", action="store_true",
                         help="Redo every step even if its output already exists (default: skip finished work)")
+    subs = parser.add_argument_group("Subtitles")
+    subs.add_argument("--max-line-chars", type=int, metavar="N",
+                      help=f"Characters per subtitle line (default {subtitles_lib.DEFAULT_MAX_CHARS}; ~32 for vertical reels)")
+    subs.add_argument("--max-lines", type=int, metavar="N",
+                      help=f"Lines per subtitle (default {subtitles_lib.DEFAULT_MAX_LINES})")
+    subs.add_argument("--karaoke", action="store_true",
+                      help="Also write <name>.ass with word-by-word highlighting; --burn then uses it")
     vocab = parser.add_argument_group("Vocabulary hints (names, jargon, spelling)")
     vocab.add_argument("--initial-prompt", metavar="TEXT",
                        help="Text that primes Whisper with your names and terms (env: WHISPER_INITIAL_PROMPT)")
@@ -460,6 +502,10 @@ def main():
             parser.error(f"--{name.replace('_', '-')} must be at least 1")
     if args.min_speakers and args.max_speakers and args.min_speakers > args.max_speakers:
         parser.error("--min-speakers cannot be greater than --max-speakers")
+    if args.max_line_chars is not None and not 10 <= args.max_line_chars <= 200:
+        parser.error("--max-line-chars must be between 10 and 200")
+    if args.max_lines is not None and not 1 <= args.max_lines <= 5:
+        parser.error("--max-lines must be between 1 and 5")
     try:
         vocabulary_options(args)
     except OSError as e:
