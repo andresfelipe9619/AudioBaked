@@ -2,7 +2,7 @@
 
 > Transcribe, analyze, and subtitle your audio & video files (or links) with speaker diarization, directly from the command line.
 
-**AudioBaked** is a Python toolkit for automated transcription and analysis of media files. It uses [WhisperX](https://github.com/m-bain/whisperX) for word-aligned, speaker-separated transcripts, can download media straight from a link with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and can optionally send the transcript to an OpenAI model for a structured analysis.
+**AudioBaked** is a Python toolkit for automated transcription and analysis of media files. It uses [WhisperX](https://github.com/m-bain/whisperX) for word-aligned, speaker-separated transcripts, can download media straight from a link with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and can optionally send the transcript to an AI model (OpenAI, or any OpenAI-compatible server such as Ollama) for a structured analysis.
 
 **Quick start** (needs Python 3.9+ and `ffmpeg`):
 
@@ -52,7 +52,8 @@ It ships three command-line tools and a web UI:
 - **🧾 Source metadata:** For URL inputs, a `source.json` (URL, title, uploader, upload date, duration, description) is saved next to the transcript.
 
 ### Analysis
-- **🧠 GPT analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini`) and saves the answer as `<name>_analysis.md`. What the analysis contains is driven by your system prompt (`OPENAI_SYSTEM_PROMPT`) — e.g. summaries, action items, a to-do list, time and budget estimates.
+- **🧠 AI analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini` by default, any model with `--analysis-model`) and saves the answer as `<name>_analysis.md`. What the analysis contains is driven by your system prompt (`OPENAI_SYSTEM_PROMPT`) — e.g. summaries, action items, a to-do list, time and budget estimates.
+- **🔌 Other providers:** Point `OPENAI_BASE_URL` at any OpenAI-compatible server — a local [Ollama](https://ollama.com) or LM Studio, OpenRouter, Groq… — to analyze with other models, or fully offline.
 - **📚 Long transcripts:** Transcripts longer than one chunk (20,000 characters by default, `--chunk-chars`) are analyzed in parts: the model takes detailed notes on each chunk, then writes one report from all the notes. Those notes are saved as `<name>_analysis_notes.md`.
 - **📄 Analyze existing transcripts:** `--analyze-transcript path/to/file.txt` skips transcription and analyzes a transcript you already have.
 
@@ -73,7 +74,7 @@ It ships three command-line tools and a web UI:
 
 - Python 3.9 or higher
 - `ffmpeg` installed and available in your `PATH`
-- An OpenAI API key — only for `--analyze` / `--analyze-transcript`
+- An OpenAI API key, or an OpenAI-compatible server — only for `--analyze` / `--analyze-transcript`
 - A Hugging Face access token — only for speaker diarization
 - Apple Silicon Mac — only for `transcribe_mlx.py`
 
@@ -123,6 +124,9 @@ Create a `.env` file in the project root (it is gitignored). Every variable is o
 ```
 # OpenAI analysis (--analyze, --analyze-transcript)
 OPENAI_API_KEY="sk-..."
+AUDIOBAKED_ANALYSIS_MODEL="o4-mini"   # same as --analysis-model
+# OPENAI_ORG_ID="org-..."             # only if your key belongs to several organizations
+# OPENAI_BASE_URL="http://localhost:11434/v1"   # use an OpenAI-compatible server instead
 OPENAI_SYSTEM_PROMPT="You are a project manager. From this transcript extract: summary, action items, a to-do list, and a time & budget estimate."
 
 # Speaker diarization (main.py)
@@ -145,12 +149,29 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 |-----------------------------------|-----------------------|-------------------------------------------------------------------------|
 | `OPENAI_API_KEY`                  | `main.py`             | Enables GPT analysis. Without it, analysis is skipped with a warning.   |
 | `OPENAI_SYSTEM_PROMPT`            | `main.py`             | Instructions for the analysis. Default: a generic "analyze this" prompt. |
+| `AUDIOBAKED_ANALYSIS_MODEL`       | `main.py`, `webui.py` | Default for `--analysis-model` (default `o4-mini`).                     |
+| `OPENAI_ORG_ID`                   | `main.py`, `webui.py` | OpenAI organization to bill, if your key has several. Read by the OpenAI SDK. |
+| `OPENAI_BASE_URL`                 | `main.py`, `webui.py` | Send analysis to an OpenAI-compatible server instead of OpenAI. Read by the OpenAI SDK. |
 | `HF_TOKEN`                        | `main.py`             | Enables speaker diarization.                                            |
 | `AUDIOBAKED_LANGUAGE`             | `main.py`             | Default for `--language`. Unset = auto-detect.                          |
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
 | `AUDIOBAKED_CHUNK_CHARS`          | `main.py`, `webui.py` | Chunk size for analyzing long transcripts (default 20000).              |
 | `WHISPER_INITIAL_PROMPT`          | `transcribe_mlx.py`   | Default decoder seed prompt.                                            |
+
+**Analyzing with another provider:** set `OPENAI_BASE_URL` to the server's OpenAI-compatible endpoint, `OPENAI_API_KEY` to its key (any non-empty value for local servers), and pick one of its models:
+
+```bash
+# Local and free, with Ollama (ollama pull llama3.1)
+OPENAI_BASE_URL="http://localhost:11434/v1" OPENAI_API_KEY="ollama" \
+  python main.py --analyze-transcript meeting.txt --analysis-model llama3.1
+
+# OpenRouter
+OPENAI_BASE_URL="https://openrouter.ai/api/v1" OPENAI_API_KEY="sk-or-..." \
+  python main.py --analyze-transcript meeting.txt --analysis-model <provider>/<model>
+```
+
+With a custom `OPENAI_BASE_URL`, instructions are sent with the `system` role, which those servers expect; OpenAI itself gets `developer`. Small local models write noticeably weaker reports than `o4-mini`; consider a larger `--chunk-chars` only if the model's context window allows it.
 
 **Diarization setup:** create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) and [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1).
 
@@ -179,8 +200,9 @@ python main.py [FILE_OR_URL ...] [options]
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
 | `--export-only`          | Only write the transcript files (`.srt`, `.txt`); never render video.                             | Off        |
-| `--analyze`              | Send the transcript to OpenAI and save `<name>_analysis.md`.                                      | Off        |
+| `--analyze`              | Send the transcript to the AI model and save `<name>_analysis.md`.                                | Off        |
 | `--analyze-transcript`   | Analyze an existing `.txt` transcript instead of transcribing. The report is saved next to it.    | —          |
+| `--analysis-model`       | Model used for the analysis (`o4-mini`, `gpt-5-mini`, `llama3.1`, …).                             | `o4-mini`  |
 | `--chunk-chars`          | Analyze transcripts longer than this many characters in chunks.                                   | `20000`    |
 | `--urls`                 | Text file with one URL per line (blank lines and `#` comments ignored).                           | —          |
 | `--cookies-from-browser` | Browser session for login-gated sites, e.g. `chrome`, `firefox`, `"chrome:Profile 1"`.            | env / Off  |
@@ -281,7 +303,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 | `--port`       | Port to listen on.                                                       | `7860`      |
 | `--output-dir` | Where results go. One subfolder per input.                               | `output`    |
 
-- Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box, `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
+- Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
 - The job list lives in memory and is cleared when the server stops; output files stay on disk.
@@ -375,10 +397,9 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Configurable analysis model:** `--analysis-model` and env vars instead of the hard-coded `o4-mini` and OpenAI organization ID; optionally other AI providers.
-2. [ ] **Speaker names:** map `SPEAKER_00` → a real name with `--speakers "Ana,Luis"` or a `speakers.json`, or let the AI infer names from the conversation.
-3. [ ] **Speaker count hints:** `--min-speakers` / `--max-speakers` (supported by WhisperX), a big win for two-person interviews.
-4. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
+1. [ ] **Speaker names:** map `SPEAKER_00` → a real name with `--speakers "Ana,Luis"` or a `speakers.json`, or let the AI infer names from the conversation.
+2. [ ] **Speaker count hints:** `--min-speakers` / `--max-speakers` (supported by WhisperX), a big win for two-person interviews.
+3. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
 
 ### 🔧 Foundations
 - [ ] **Per-platform requirements:** move `mlx-whisper` to `requirements-mlx.txt` (or a platform marker) so `pip install` works on Linux and Windows.
@@ -420,6 +441,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Add a command-line flag to specify the transcription language (`--language`).
 - [x] Develop a simple web UI for drag-and-drop transcription (`webui.py`).
 - [x] Chunked analysis of long transcripts (`--chunk-chars`).
+- [x] Configurable analysis model (`--analysis-model`), organization from `OPENAI_ORG_ID`, OpenAI-compatible providers via `OPENAI_BASE_URL`.
 
 </details>
 

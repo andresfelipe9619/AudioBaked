@@ -126,3 +126,48 @@ def test_chunk_size_from_env(monkeypatch):
     assert analysis.default_chunk_chars() == 3000
     monkeypatch.delenv("AUDIOBAKED_CHUNK_CHARS")
     assert analysis.default_chunk_chars() == analysis.DEFAULT_CHUNK_CHARS
+
+
+# --- model and provider ----------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    for name in ("AUDIOBAKED_ANALYSIS_MODEL", "OPENAI_BASE_URL", "AUDIOBAKED_CHUNK_CHARS"):
+        monkeypatch.delenv(name, raising=False)
+
+
+class ModelRecordingClient(FakeClient):
+    def _create(self, model, messages):
+        self.models = getattr(self, "models", []) + [model]
+        return super()._create(model, messages)
+
+
+def test_default_model_and_env_override(monkeypatch):
+    assert analysis.default_model() == analysis.DEFAULT_MODEL == "o4-mini"
+    monkeypatch.setenv("AUDIOBAKED_ANALYSIS_MODEL", "gpt-5-mini")
+    assert analysis.default_model() == "gpt-5-mini"
+
+
+def test_explicit_model_wins_over_env(monkeypatch):
+    monkeypatch.setenv("AUDIOBAKED_ANALYSIS_MODEL", "from-env")
+    client = ModelRecordingClient()
+    analysis.analyze("SPEAKER_00: hi", client, model="from-flag", system_prompt="S", log=lambda _: None)
+    assert client.models == ["from-flag"]
+    client = ModelRecordingClient()
+    analysis.analyze("SPEAKER_00: hi", client, system_prompt="S", log=lambda _: None)
+    assert client.models == ["from-env"]
+
+
+def test_every_chunk_request_uses_the_chosen_model():
+    client = ModelRecordingClient()
+    analysis.analyze(transcript(400), client, model="m1", system_prompt="S", chunk_chars=5_000, log=lambda _: None)
+    assert len(client.models) > 2 and set(client.models) == {"m1"}
+
+
+def test_instructions_role_follows_base_url(monkeypatch):
+    client = FakeClient()
+    analysis.analyze("SPEAKER_00: hi", client, model="m", system_prompt="S", log=lambda _: None)
+    assert client.calls[-1][0]["role"] == "developer"
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:11434/v1")
+    analysis.analyze("SPEAKER_00: hi", client, model="m", system_prompt="S", log=lambda _: None)
+    assert client.calls[-1][0]["role"] == "system"

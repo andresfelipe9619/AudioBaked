@@ -23,15 +23,16 @@ console = Console()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 SYSTEM_PROMPT = os.getenv("OPENAI_SYSTEM_PROMPT", "You are a helpful assistant. Analyze the following transcript.")
 HF_TOKEN = os.getenv("HF_TOKEN")
-ANALYSIS_MODEL = "o4-mini"
 
 _client = None
 
 
 def get_client():
+    # The SDK also reads OPENAI_ORG_ID, OPENAI_PROJECT_ID and OPENAI_BASE_URL from the
+    # environment, so an organization or an OpenAI-compatible server needs no code here.
     global _client
     if _client is None:
-        _client = OpenAI(api_key=OPENAI_API_KEY, organization='org-qPPnFHcb5d0VwRZifsoowERO')
+        _client = OpenAI(api_key=OPENAI_API_KEY)
     return _client
 
 
@@ -142,17 +143,19 @@ def burn_subtitles(video_path, srt_path, output_dir=None):
     return output_path
 
 
-def analyze_transcript(text, basename, output_dir, chunk_chars=None):
+def analyze_transcript(text, basename, output_dir, chunk_chars=None, model=None):
     if not OPENAI_API_KEY:
         console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping analysis.[/bold yellow]")
         return
 
-    console.print("🤖 [bold cyan]Sending transcript to OpenAI for analysis...[/bold cyan]")
+    model = model or analysis_lib.default_model()
+    where = os.getenv("OPENAI_BASE_URL") or "OpenAI"
+    console.print(f"🤖 [bold cyan]Sending transcript to {where} for analysis ({model})...[/bold cyan]")
 
     analysis, notes = analysis_lib.analyze(
         text,
         client=get_client(),
-        model=ANALYSIS_MODEL,
+        model=model,
         system_prompt=SYSTEM_PROMPT,
         chunk_chars=chunk_chars,
         log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
@@ -201,7 +204,8 @@ def process_file(input_path, args, source_video=None):
         burn_subtitles(source_video or input_path, srt_path, execution_dir)
 
     if args.analyze:
-        analyze_transcript(transcript, basename, execution_dir, getattr(args, "chunk_chars", None))
+        analyze_transcript(transcript, basename, execution_dir,
+                           getattr(args, "chunk_chars", None), getattr(args, "analysis_model", None))
 
     return execution_dir
 
@@ -243,6 +247,9 @@ def main():
                         help="Spoken language code, e.g. en, es, pt (default: auto-detect; env: AUDIOBAKED_LANGUAGE)")
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
+    parser.add_argument("--analysis-model", default=None,
+                        help=f"Model for --analyze (default: {analysis_lib.DEFAULT_MODEL}; "
+                             "env: AUDIOBAKED_ANALYSIS_MODEL)")
     parser.add_argument("--chunk-chars", type=int, default=None,
                         help="Analyze long transcripts in chunks of about this many characters "
                              f"(default: {analysis_lib.DEFAULT_CHUNK_CHARS}; env: AUDIOBAKED_CHUNK_CHARS)")
@@ -260,7 +267,7 @@ def main():
 
         basename = os.path.splitext(os.path.basename(args.analyze_transcript))[0]
         output_dir = os.path.dirname(args.analyze_transcript)
-        analyze_transcript(transcript_text, basename, output_dir, args.chunk_chars)
+        analyze_transcript(transcript_text, basename, output_dir, args.chunk_chars, args.analysis_model)
         return
 
     inputs = collect_inputs(args.file, args.urls)

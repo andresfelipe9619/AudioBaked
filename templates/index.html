@@ -79,7 +79,7 @@
         <input type="text" id="language" name="language" value="{{ default_language }}" placeholder="auto-detect (e.g. en, es)" maxlength="3">
       </div>
       <div>
-        <label class="check"><input type="checkbox" name="analyze" value="1" {% if not has_openai %}disabled{% endif %}> AI analysis</label>
+        <label class="check"><input type="checkbox" name="analyze" value="1" {% if not has_openai %}disabled{% endif %}> AI analysis <span class="hint">({{ analysis_model }})</span></label>
         <label class="check"><input type="checkbox" name="burn" value="1"> Burn subtitles into video</label>
       </div>
       <div style="flex:0 0 auto"><button class="primary" id="start" type="submit">Bake it</button></div>

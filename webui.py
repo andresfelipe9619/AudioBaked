@@ -23,8 +23,13 @@ import traceback
 import uuid
 from types import SimpleNamespace
 
+from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 from werkzeug.utils import secure_filename
+
+import analysis
+
+load_dotenv()  # before the first page load, so the page sees OPENAI_API_KEY etc.
 
 MODELS = ["tiny", "base", "small", "medium", "large-v2", "large-v3"]
 AUDIO_SUFFIXES = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma")
@@ -168,6 +173,7 @@ def index():
         models=MODELS,
         default_language=os.getenv("AUDIOBAKED_LANGUAGE", ""),
         has_openai=bool(os.getenv("OPENAI_API_KEY")),
+        analysis_model=analysis.default_model(),
         has_hf=bool(os.getenv("HF_TOKEN")),
     )
 
