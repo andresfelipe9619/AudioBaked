@@ -1,0 +1,6 @@
+# Enough to run the test suite: WhisperX and torch are stubbed in tests/conftest.py.
+pytest
+python-dotenv
+openai
+rich
+flask

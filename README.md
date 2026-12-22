@@ -113,11 +113,20 @@ cd AudioBaked
 pip install -r requirements.txt
 ```
 
-> `mlx-whisper` is only needed for `transcribe_mlx.py` and only installs on Apple Silicon. On other machines, remove it from `requirements.txt` or install the rest by hand:
->
-> ```bash
-> pip install python-dotenv openai rich flask torch torchaudio pyannote.audio yt-dlp git+https://github.com/m-bain/whisperx.git
-> ```
+The same command works on macOS, Linux and Windows: `mlx-whisper` (only used by `transcribe_mlx.py`) is installed automatically on Apple Silicon Macs and skipped everywhere else.
+
+---
+
+## 🧪 Tests
+
+The test suite stubs WhisperX, torch and the AI client, so it runs in seconds without models, a GPU or API keys:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests
+```
+
+`ci/tests.yml` is a GitHub Actions workflow that runs the suite on Python 3.9 and 3.12 for every pull request and push to `main`. To turn it on, copy it to `.github/workflows/tests.yml`.
 
 ---
 
@@ -435,6 +444,8 @@ AudioBaked/
 ├── speakers.py           # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
 ├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
 ├── tests/                # pytest suite (python -m pytest tests)
+├── ci/tests.yml          # GitHub Actions workflow for the tests (copy to .github/workflows/)
+├── requirements-dev.txt  # What the tests need (no WhisperX/torch)
 ├── requirements.txt      # Python dependencies
 └── README.md             # You are here
 ```
@@ -455,9 +466,7 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **CI:** run the pytest suite (`tests/`) on GitHub Actions for every PR.
-2. [ ] **Per-platform requirements:** move `mlx-whisper` to `requirements-mlx.txt` (or a platform marker) so `pip install` works on Linux and Windows.
-3. [ ] **Structured action items:** JSON output with owner and due date, exportable to Notion, Trello or a calendar.
+1. [ ] **Structured action items:** JSON output with owner and due date, exportable to Notion, Trello or a calendar.
 
 ### 🔧 Foundations
 - [ ] **Skip finished work:** don't re-transcribe when outputs already exist in `output/`; add `--force` to redo.
@@ -501,6 +510,8 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Speaker names (`--speaker-names`, `--speaker-names-file`, `--guess-speaker-names`, `speakers.py`).
 - [x] Prompt presets (`--preset`, `--prompt-file`, `prompts/`).
 - [x] A pytest suite (`tests/`) with WhisperX and OpenAI stubbed.
+- [x] CI workflow for the test suite (`ci/tests.yml`, Python 3.9 and 3.12).
+- [x] Per-platform requirements: `mlx-whisper` only installs on Apple Silicon.
 
 </details>
 

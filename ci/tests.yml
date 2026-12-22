@@ -1,0 +1,30 @@
+# GitHub Actions workflow. To turn it on, copy this file to .github/workflows/tests.yml
+# (on github.com: Add file > Create new file, name it .github/workflows/tests.yml, paste).
+# It lives here because the tool that opened this PR may not create workflow files.
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests
