@@ -11,18 +11,20 @@ pip install -r requirements.txt
 python main.py my_video.mp4 --export-only
 ```
 
+Or install the `audiobaked` command (`pip install ".[whisperx]"`, then `audiobaked my_video.mp4 --export-only`), or skip the setup with [Docker](#-docker).
+
 You get `output/my_video/my_video.txt`, `.srt` and `.vtt`. Add `--analyze` for an AI report, `--action-items` for a to-do list, `--burn --karaoke` for reel-style captions, or pass a YouTube or Instagram link instead of a file. Prefer clicking? Run `python webui.py`.
 
-It ships a web UI and five command-line tools:
+It ships a web UI and five command-line tools. From a checkout run them as `python <script>`; after `pip install .` they are also commands (in brackets):
 
 | Script                 | What it does                                                                                       |
 |------------------------|----------------------------------------------------------------------------------------------------|
-| `webui.py`             | A local web page: drag-and-drop files or paste links, then preview and download the results.       |
-| `main.py`              | The main pipeline: WhisperX transcription + diarization, subtitles, burn-in, GPT analysis, URLs.   |
-| `transcribe_mlx.py`    | Batch transcription of Spanish (Latin American) audio on Apple Silicon with Whisper large-v3 (mlx). |
-| `clean_transcripts.py` | A conservative post-pass: apply your own entity fixes and reflow transcripts into paragraphs.     |
-| `speakers.py`          | Replace `SPEAKER_00` labels with real names in transcripts you already have.                     |
-| `ask.py`               | Ask questions across all your transcripts ("what did the client say about the budget?").          |
+| `webui.py` (`audiobaked-web`) | A local web page: drag-and-drop files or paste links, then preview and download the results.       |
+| `main.py` (`audiobaked`) | The main pipeline: WhisperX transcription + diarization, subtitles, burn-in, GPT analysis, URLs.   |
+| `transcribe_mlx.py` (`audiobaked-mlx`) | Batch transcription of Spanish (Latin American) audio on Apple Silicon with Whisper large-v3 (mlx), with optional speaker labels. |
+| `clean_transcripts.py` (`audiobaked-clean`) | A conservative post-pass: apply your own entity fixes and reflow transcripts into paragraphs.     |
+| `speakers.py` (`audiobaked-speakers`) | Replace `SPEAKER_00` labels with real names in transcripts you already have.                     |
+| `ask.py` (`audiobaked-ask`) | Ask questions across all your transcripts ("what did the client say about the budget?").          |
 
 ---
 
@@ -55,6 +57,7 @@ It ships a web UI and five command-line tools:
 ### Outputs
 - **📄 `.txt`, `.srt` and `.vtt`** transcripts with speaker labels, in one subfolder per input.
 - **🎧 Audio extraction:** `--extract-audio` pulls the audio track into an `.mp3` before transcribing.
+- **🧽 Audio cleanup:** `--clean-audio` reduces steady background noise (fans, AC, street) and evens out loudness before transcribing; `--clean-audio strong` for noisy rooms and phone calls. Timestamps still match the original.
 - **🔥 Burned-in subtitles:** `--burn` renders a `_subtitled.mp4` copy of the video with `ffmpeg`.
 - **💬 Readable subtitles:** Using word timings, long segments are cut into short cues (2 lines of 42 characters by default, at most 7 s, split at pauses), written as `.srt` and `.vtt` (for web players and YouTube). Tune with `--max-line-chars` / `--max-lines`.
 - **🎤 Karaoke captions:** `--karaoke` also writes `<name>.ass`, where each word lights up as it's spoken, the reel style. With `--burn` it's what gets burned in.
@@ -84,7 +87,8 @@ It ships a web UI and five command-line tools:
 - **🍎 GPU on Mac:** Runs Whisper large-v3 through [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) on the Apple GPU (WhisperX is CPU-only on macOS).
 - **🇪🇸 Tuned decoding:** Spanish by default (`--language` for others), no conditioning on previous text (prevents repetition loops), temperature fallback.
 - **🧩 Domain vocabulary:** Seed the decoder with names and jargon via `--initial-prompt`, `--initial-prompt-file` or `WHISPER_INITIAL_PROMPT`. Prompts are kept out of the repo.
-- Same URL, batch and cookie options as `main.py`. No diarization.
+- **🗣️ Speaker labels:** `--diarize` adds `SPEAKER_00:` labels with pyannote on the Apple GPU (needs `HF_TOKEN`, like `main.py`). Name them afterwards with `speakers.py`.
+- Same URL, batch and cookie options as `main.py`.
 
 ### Cleanup (`clean_transcripts.py`)
 - **🩹 Entity fixes:** Applies regex replacements from a local, gitignored `transcript_fixes.json`.
@@ -100,6 +104,7 @@ It ships a web UI and five command-line tools:
 - An OpenAI API key, or an OpenAI-compatible server — only for `--analyze` / `--analyze-transcript`
 - A Hugging Face access token — only for speaker diarization
 - Apple Silicon Mac — only for `transcribe_mlx.py`
+- Or just Docker — see [Docker](#-docker)
 
 ---
 
@@ -133,6 +138,38 @@ pip install -r requirements.txt
 ```
 
 The same command works on macOS, Linux and Windows: `mlx-whisper` (only used by `transcribe_mlx.py`) is installed automatically on Apple Silicon Macs and skipped everywhere else.
+
+**Or install it as a package**, which adds the `audiobaked`, `audiobaked-web`, `audiobaked-ask`, `audiobaked-speakers`, `audiobaked-clean` and `audiobaked-mlx` commands, usable from any folder:
+
+```bash
+pip install ".[whisperx]"        # everything main.py needs
+pip install .                    # lighter: analysis, ask, speakers, cleanup and the web UI, no transcription
+pip install ".[mlx,diarize]"     # Apple Silicon: transcribe_mlx.py with --diarize
+pip install -e ".[whisperx,dev]" # editable, for working on the code
+```
+
+---
+
+## 🐳 Docker
+
+The image has `ffmpeg`, WhisperX, fonts for burned-in subtitles and the web UI. Models download on first use into the `models` volume, so they are kept between runs.
+
+```bash
+docker compose up --build        # web UI on http://127.0.0.1:7860, results in ./output
+```
+
+Or with plain `docker`, running the CLI on files in the current folder:
+
+```bash
+docker build -t audiobaked .
+docker run --rm --env-file .env -v "$PWD:/data" -v audiobaked-models:/models audiobaked \
+  audiobaked my_video.mp4 --export-only --analyze
+```
+
+- Settings come from `.env` (`--env-file .env`, or `env_file` in `docker-compose.yml`). Without a `.env`, remove `--env-file`.
+- The image is CPU-only by default, which keeps it smaller. For an NVIDIA GPU, build with `--build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124` and run with `--gpus all` (needs the NVIDIA Container Toolkit).
+- On a Mac, Docker can't use the Apple GPU: `transcribe_mlx.py` must run natively.
+- Browser cookies (`--cookies-from-browser`) don't work inside the container. Export a `cookies.txt` and pass `--cookies cookies.txt` instead.
 
 ---
 
@@ -216,7 +253,7 @@ OPENAI_BASE_URL="https://openrouter.ai/api/v1" OPENAI_API_KEY="sk-or-..." \
 
 With a custom `OPENAI_BASE_URL`, instructions are sent with the `system` role, which those servers expect; OpenAI itself gets `developer`. Small local models write noticeably weaker reports than `o4-mini`; consider a larger `--chunk-chars` only if the model's context window allows it.
 
-**Diarization setup:** create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/speaker-diarization-community-1](https://hf.co/pyannote/speaker-diarization-community-1), the model current WhisperX uses. (Older WhisperX versions use [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1) and [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) instead.)
+**Diarization setup** (`main.py`, and `transcribe_mlx.py --diarize`): create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/speaker-diarization-community-1](https://hf.co/pyannote/speaker-diarization-community-1), the model current WhisperX uses. (Older WhisperX versions use [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1) and [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) instead.)
 
 You can also export variables in your shell instead of using `.env`:
 
@@ -250,6 +287,8 @@ python main.py [FILE_OR_URL ...] [options]
 | `--speaker-names-file`   | JSON file mapping labels to names, e.g. `{"SPEAKER_00": "Ana"}`.                                  | —          |
 | `--guess-speaker-names`  | Let the AI model read names from the conversation. Needs `OPENAI_API_KEY`. Explicit names win.    | Off        |
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
+| `--clean-audio [LEVEL]`  | Reduce noise and normalize loudness before transcribing: `light` (the default when given) or `strong`. | Off   |
+| `--keep-clean-audio`     | Also save the cleaned audio as `<name>_clean.wav`, to hear what was transcribed.                  | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
 | `--karaoke`              | Also write `<name>.ass` with word-by-word highlighting; `--burn` then burns that.                  | Off        |
 | `--max-line-chars`       | Characters per subtitle line (try `32` for vertical 9:16 video).                                  | `42`       |
@@ -460,6 +499,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `<name>_clips/` + `<name>_clips.json` | `--clips` — the clip videos, and each clip's time, title and reason. |
 | `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
 | `<name>.mp3`               | `--extract-audio`                               |
+| `<name>_clean.wav`         | `--clean-audio --keep-clean-audio`              |
 | `<name>_subtitled.mp4`     | `--burn`                                        |
 | `<name>_analysis.md`       | `--analyze`                                     |
 | `<name>_analysis_notes.md` | `--analyze` on a transcript longer than one chunk — the per-chunk notes. |
@@ -486,6 +526,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
 - *Karaoke subtitles* adds the word-highlighted `.ass` file, and burns it in when *Burn subtitles* is on. The style menu sets how burned subtitles and clips look.
 - *Translate to* takes language codes (`en, pt-BR`); *highlight clips* sets how many clips to cut (tick *9:16* for vertical); *YouTube chapters* writes the chapter list. Clip videos are listed with the other files.
+- *Clean up noisy audio* runs `--clean-audio` (light) before transcribing.
 - Re-uploading a file that was already processed reuses its transcript; tick *Redo if already done* to start over.
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
@@ -512,16 +553,20 @@ python transcribe_mlx.py [FILE_OR_URL ...] [options]
 | `--language`               | Spoken language code (`es`, `en`, `pt`, …).                       | `es`      |
 | `--initial-prompt`         | Decoder seed prompt with domain vocabulary.                       | env / generic Spanish prompt |
 | `--initial-prompt-file`    | Read the seed prompt from a file (takes precedence).              | —         |
+| `--diarize`                | Label speakers with pyannote (needs `HF_TOKEN` and `pip install pyannote.audio`, or `".[diarize]"`). | Off |
+| `--num-speakers`, `--min-speakers`, `--max-speakers` | Speaker count hints, as in `main.py`. Need `--diarize`. | —  |
 | `--urls`, `--cookies-from-browser`, `--cookies`, `--keep-media` | Same as in `main.py`.        | —         |
 
 Prompt precedence: `--initial-prompt-file` → `--initial-prompt` → `WHISPER_INITIAL_PROMPT` → built-in generic Spanish prompt (used only when `--language es`).
 
 ```bash
-python transcribe_mlx.py meeting.m4a --initial-prompt-file prompts/client_x.txt
+python transcribe_mlx.py meeting.m4a --initial-prompt-file client_x.prompt.txt
+python transcribe_mlx.py meeting.m4a --diarize --num-speakers 2
+python speakers.py output/meeting/meeting.txt --names "Ana,Luis"   # then name them
 python transcribe_mlx.py --urls urls.txt --cookies-from-browser chrome
 ```
 
-Writes `<name>.txt` and `<name>.srt` (plus `source.json` for URLs) to `<output-dir>/<name>/`.
+Writes `<name>.txt`, `<name>.srt` and `<name>_segments.json` (plus `source.json` for URLs) to `<output-dir>/<name>/`. With `--diarize`, lines start with `SPEAKER_00:`, as in `main.py`.
 
 ---
 
@@ -591,26 +636,33 @@ python main.py --analyze-transcript output/meeting/meeting.clean.txt
 
 ```
 AudioBaked/
-├── main.py               # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
-├── subtitles.py          # Readable .srt/.vtt cues, karaoke and styled .ass from word timings
-├── translate.py          # AI translation of timed segments (keeps timings and speakers)
-├── reels.py              # YouTube chapters and highlight clips (AI picks, ffmpeg cuts)
-├── analysis.py           # Transcript analysis, with chunking for long transcripts
-├── webui.py              # Local drag-and-drop web UI on top of main.py (Flask)
-├── templates/index.html  # The web UI page
-├── prompts/              # Analysis presets (general, meeting, client-call, interview, podcast, lecture, reel)
-├── transcribe_mlx.py     # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
-├── clean_transcripts.py  # Entity fixes + paragraph reflow for transcripts
-├── speakers.py           # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
-├── actions.py            # Action items as JSON/CSV (task, owner, due, priority)
-├── costs.py              # Token/cost estimates, --max-cost, usage report
-├── ask.py                # Ask questions across all transcripts (search + cited answers)
-├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
-├── tests/                # pytest suite (python -m pytest tests)
-├── ci/tests.yml          # GitHub Actions workflow for the tests (copy to .github/workflows/)
-├── requirements-dev.txt  # What the tests need (no WhisperX/torch)
-├── requirements.txt      # Python dependencies
-└── README.md             # You are here
+├── audiobaked/              # The package (what pip install . installs)
+│   ├── main.py              # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
+│   ├── audio.py             # --clean-audio: ffmpeg noise reduction + loudness normalization
+│   ├── subtitles.py         # Readable .srt/.vtt cues, karaoke and styled .ass from word timings
+│   ├── translate.py         # AI translation of timed segments (keeps timings and speakers)
+│   ├── reels.py             # YouTube chapters and highlight clips (AI picks, ffmpeg cuts)
+│   ├── analysis.py          # Transcript analysis, with chunking for long transcripts
+│   ├── actions.py           # Action items as JSON/CSV (task, owner, due, priority)
+│   ├── costs.py             # Token/cost estimates, --max-cost, usage report
+│   ├── ask.py               # Ask questions across all transcripts (search + cited answers)
+│   ├── speakers.py          # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
+│   ├── webui.py             # Local drag-and-drop web UI on top of main.py (Flask)
+│   ├── templates/index.html # The web UI page
+│   ├── prompts/             # Analysis presets (general, meeting, client-call, interview, podcast, lecture, reel)
+│   ├── transcribe_mlx.py    # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
+│   ├── diarize.py           # pyannote diarization for transcribe_mlx.py --diarize
+│   ├── clean_transcripts.py # Entity fixes + paragraph reflow for transcripts
+│   └── downloader.py        # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
+├── main.py, webui.py, ask.py, speakers.py, clean_transcripts.py, transcribe_mlx.py
+│                            # Launchers, so python main.py ... works from a checkout
+├── pyproject.toml           # Package metadata, extras and the audiobaked commands
+├── Dockerfile, docker-compose.yml, .dockerignore   # The Docker image
+├── tests/                   # pytest suite (python -m pytest tests)
+├── ci/tests.yml             # GitHub Actions workflow for the tests (copy to .github/workflows/)
+├── requirements-dev.txt     # What the tests need (no WhisperX/torch)
+├── requirements.txt         # Python dependencies
+└── README.md                # You are here
 ```
 
 ---
@@ -632,16 +684,10 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
-2. [ ] **Docker image:** `ffmpeg` + WhisperX preinstalled, one command to run.
-3. [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
-4. [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
-
-### 🖱️ Web UI & workflow
-- [ ] **Live logs:** stream the pipeline's progress into the job card.
-- [ ] **Persistent jobs:** keep the job list across server restarts.
-- [ ] **Transcript editor:** rename speakers and fix text in the browser while listening to the audio.
-- [ ] **Watch-folder mode:** `--watch ~/Zoom` processes new recordings automatically.
+1. [ ] **Live logs:** stream the pipeline's progress into the job card.
+2. [ ] **Persistent jobs:** keep the job list across server restarts.
+3. [ ] **Transcript editor:** rename speakers and fix text in the browser while listening to the audio.
+4. [ ] **Watch-folder mode:** `--watch ~/Zoom` processes new recordings automatically.
 
 <details>
 <summary>✅ Done</summary>
@@ -656,7 +702,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Configurable analysis model (`--analysis-model`), organization from `OPENAI_ORG_ID`, OpenAI-compatible providers via `OPENAI_BASE_URL`.
 - [x] Speaker count hints (`--num-speakers`, `--min-speakers`, `--max-speakers`).
 - [x] Speaker names (`--speaker-names`, `--speaker-names-file`, `--guess-speaker-names`, `speakers.py`).
-- [x] Prompt presets (`--preset`, `--prompt-file`, `prompts/`).
+- [x] Prompt presets (`--preset`, `--prompt-file`, `audiobaked/prompts/`).
 - [x] A pytest suite (`tests/`) with WhisperX and OpenAI stubbed.
 - [x] CI workflow for the test suite (`ci/tests.yml`, Python 3.9 and 3.12).
 - [x] Per-platform requirements: `mlx-whisper` only installs on Apple Silicon.
@@ -670,6 +716,10 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Highlight clips (`--clips`, `--clip-vertical`).
 - [x] Cost estimate (`--estimate`, `--max-cost`, usage report).
 - [x] Ask your recordings (`ask.py`, web UI).
+- [x] Installable package (`pyproject.toml`, `audiobaked` commands, shared `format_time`).
+- [x] Docker image (`Dockerfile`, `docker-compose.yml`).
+- [x] Audio cleanup (`--clean-audio`, web UI checkbox).
+- [x] Diarization for `transcribe_mlx.py` (`--diarize`).
 
 </details>
 
