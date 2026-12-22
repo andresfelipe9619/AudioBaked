@@ -54,7 +54,26 @@ def extract_audio(video_path, output_dir):
     return audio_path
 
 
-def transcribe(file_path, model_size, output_dir, language=None):
+def load_diarization_pipeline(device):
+    # Imported explicitly: whisperx only loads its diarize module on demand.
+    from whisperx.diarize import DiarizationPipeline
+    try:
+        return DiarizationPipeline(token=HF_TOKEN, device=device)
+    except TypeError:  # WhisperX releases before the pyannote 4 upgrade
+        return DiarizationPipeline(use_auth_token=HF_TOKEN, device=device)
+
+
+def speaker_hints(args):
+    """--num/--min/--max-speakers as DiarizationPipeline keyword arguments."""
+    hints = {
+        "num_speakers": getattr(args, "num_speakers", None),
+        "min_speakers": getattr(args, "min_speakers", None),
+        "max_speakers": getattr(args, "max_speakers", None),
+    }
+    return {k: v for k, v in hints.items() if v}
+
+
+def transcribe(file_path, model_size, output_dir, language=None, speaker_count=None):
     lang_label = language or "auto-detect"
     console.print(f"🎤 [bold cyan]Transcribing with WhisperX ({model_size}, language: {lang_label})...[/bold cyan]")
 
@@ -65,7 +84,7 @@ def transcribe(file_path, model_size, output_dir, language=None):
         Speaker diarization will be skipped (all lines labelled SPEAKER_UNKNOWN).
 
         1.  Visit [link=https://hf.co/settings/tokens]https://hf.co/settings/tokens[/link] to create an access token.
-        2.  Accept the user conditions for the model at [link=https://hf.co/pyannote/segmentation-3.0]https://hf.co/pyannote/segmentation-3.0[/link].
+        2.  Accept the user conditions for the model at [link=https://hf.co/pyannote/speaker-diarization-community-1]https://hf.co/pyannote/speaker-diarization-community-1[/link].
         3.  Create a file named `.env` in the same directory as `main.py` and add the following line:
             HF_TOKEN='your_token_here'
         """)
@@ -97,8 +116,10 @@ def transcribe(file_path, model_size, output_dir, language=None):
 
     # 3. Assign speaker labels
     if HF_TOKEN:
-        diarize_model = whisperx.diarize.DiarizationPipeline(use_auth_token=HF_TOKEN, device=device)
-        diarize_segments = diarize_model(audio)
+        diarize_model = load_diarization_pipeline(device)
+        if speaker_count:
+            console.print(f"🗣️ [dim]Speaker hints:[/dim] {speaker_count}")
+        diarize_segments = diarize_model(audio, **(speaker_count or {}))
         result = whisperx.assign_word_speakers(diarize_segments, result)
 
     basename = os.path.splitext(os.path.basename(file_path))[0]
@@ -196,7 +217,8 @@ def process_file(input_path, args, source_video=None):
     if args.extract_audio:
         input_path = extract_audio(input_path, execution_dir)
 
-    srt_path, txt_path, transcript, basename = transcribe(input_path, args.model, execution_dir, args.language)
+    srt_path, txt_path, transcript, basename = transcribe(
+        input_path, args.model, execution_dir, args.language, speaker_hints(args))
 
     if args.export_only:
         console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
@@ -246,6 +268,10 @@ def main():
     parser.add_argument("--language", default=os.getenv("AUDIOBAKED_LANGUAGE"),
                         help="Spoken language code, e.g. en, es, pt (default: auto-detect; env: AUDIOBAKED_LANGUAGE)")
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
+    speakers = parser.add_argument_group("Speaker diarization (needs HF_TOKEN)")
+    speakers.add_argument("--num-speakers", type=int, metavar="N", help="Exact number of speakers, if known")
+    speakers.add_argument("--min-speakers", type=int, metavar="N", help="At least N speakers")
+    speakers.add_argument("--max-speakers", type=int, metavar="N", help="At most N speakers")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
     parser.add_argument("--analysis-model", default=None,
                         help=f"Model for --analyze (default: {analysis_lib.DEFAULT_MODEL}; "
@@ -256,6 +282,14 @@ def main():
     add_download_args(parser)
 
     args = parser.parse_args()
+
+    for name in ("num_speakers", "min_speakers", "max_speakers"):
+        if getattr(args, name) is not None and getattr(args, name) < 1:
+            parser.error(f"--{name.replace('_', '-')} must be at least 1")
+    if args.min_speakers and args.max_speakers and args.min_speakers > args.max_speakers:
+        parser.error("--min-speakers cannot be greater than --max-speakers")
+    if speaker_hints(args) and not HF_TOKEN:
+        console.print("⚠️ [yellow]Speaker hints are ignored without HF_TOKEN (no diarization).[/yellow]")
 
     if args.analyze_transcript:
         if not os.path.isfile(args.analyze_transcript):

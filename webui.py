@@ -71,6 +71,7 @@ def build_args(options, output_dir):
     return SimpleNamespace(
         model=options.get("model") or "medium",
         language=options.get("language") or None,
+        num_speakers=options.get("num_speakers"),
         output_dir=output_dir,
         extract_audio=False,
         burn=burn,
@@ -157,10 +158,14 @@ def _parse_options(form):
     language = (form.get("language") or "").strip().lower()
     if language and not (language.isalpha() and 2 <= len(language) <= 3):
         abort(400, f"Invalid language code: {language}")
+    num_speakers = (form.get("num_speakers") or "").strip()
+    if num_speakers and not (num_speakers.isdigit() and 1 <= int(num_speakers) <= 20):
+        abort(400, f"Speakers must be a number from 1 to 20, not {num_speakers!r}")
     truthy = ("1", "true", "on", "yes")
     return {
         "model": model,
         "language": language or None,
+        "num_speakers": int(num_speakers) if num_speakers else None,
         "analyze": form.get("analyze", "").lower() in truthy,
         "burn": form.get("burn", "").lower() in truthy,
     }

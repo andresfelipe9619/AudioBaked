@@ -42,6 +42,7 @@ It ships three command-line tools and a web UI:
 - **🤖 WhisperX:** Batched Whisper transcription followed by forced alignment for accurate timestamps.
 - **🌐 Language:** Detected automatically, or set it with `--language es` (faster, and avoids misdetection on short or noisy clips).
 - **🗣️ Speaker diarization (optional):** With a Hugging Face token, every line is labelled (`SPEAKER_00`, `SPEAKER_01`, …). Without one, diarization is skipped and lines are labelled `SPEAKER_UNKNOWN` — transcription still works.
+- **🔢 Speaker count hints:** Tell diarization how many people talk with `--num-speakers 2`, or bound it with `--min-speakers` / `--max-speakers`. This fixes the common "one speaker split in two" or "two speakers merged" mistakes.
 - **⚡ GPU when available:** Uses CUDA (`float16`) if present, otherwise CPU (`int8`).
 - **⚙️ Model choice:** `--model tiny|base|small|medium|large…` to trade speed for accuracy.
 
@@ -173,7 +174,7 @@ OPENAI_BASE_URL="https://openrouter.ai/api/v1" OPENAI_API_KEY="sk-or-..." \
 
 With a custom `OPENAI_BASE_URL`, instructions are sent with the `system` role, which those servers expect; OpenAI itself gets `developer`. Small local models write noticeably weaker reports than `o4-mini`; consider a larger `--chunk-chars` only if the model's context window allows it.
 
-**Diarization setup:** create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) and [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1).
+**Diarization setup:** create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/speaker-diarization-community-1](https://hf.co/pyannote/speaker-diarization-community-1), the model current WhisperX uses. (Older WhisperX versions use [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1) and [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) instead.)
 
 You can also export variables in your shell instead of using `.env`:
 
@@ -197,6 +198,8 @@ python main.py [FILE_OR_URL ...] [options]
 | `--model`                | Whisper model (`tiny`, `base`, `small`, `medium`, `large`, `large-v2`, `large-v3`, …).            | `medium`   |
 | `--language`             | Spoken language code (`en`, `es`, `pt`, `fr`, …). Skips detection.                                 | auto-detect |
 | `--output-dir`           | Where results go. One subfolder is created per input.                                             | `./output` |
+| `--num-speakers`         | Exact number of speakers, if you know it. Needs `HF_TOKEN`.                                       | auto       |
+| `--min-speakers` / `--max-speakers` | Lower / upper bound on the number of speakers. Needs `HF_TOKEN`.                       | auto       |
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
 | `--export-only`          | Only write the transcript files (`.srt`, `.txt`); never render video.                             | Off        |
@@ -239,6 +242,12 @@ python main.py my_presentation.mov --burn --analyze
 
 ```bash
 python main.py clip1.mp4 clip2.mp4 --export-only --model small --output-dir ./exports
+```
+
+**A two-person interview (helps diarization a lot):**
+
+```bash
+python main.py interview.mp3 --export-only --num-speakers 2
 ```
 
 **Force the language (skip auto-detection):**
@@ -305,6 +314,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
+- *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
 - The job list lives in memory and is cleared when the server stops; output files stay on disk.
 
@@ -398,8 +408,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 
 ### ⏭️ Next up
 1. [ ] **Speaker names:** map `SPEAKER_00` → a real name with `--speakers "Ana,Luis"` or a `speakers.json`, or let the AI infer names from the conversation.
-2. [ ] **Speaker count hints:** `--min-speakers` / `--max-speakers` (supported by WhisperX), a big win for two-person interviews.
-3. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
+2. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
 
 ### 🔧 Foundations
 - [ ] **Per-platform requirements:** move `mlx-whisper` to `requirements-mlx.txt` (or a platform marker) so `pip install` works on Linux and Windows.
@@ -442,6 +451,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Develop a simple web UI for drag-and-drop transcription (`webui.py`).
 - [x] Chunked analysis of long transcripts (`--chunk-chars`).
 - [x] Configurable analysis model (`--analysis-model`), organization from `OPENAI_ORG_ID`, OpenAI-compatible providers via `OPENAI_BASE_URL`.
+- [x] Speaker count hints (`--num-speakers`, `--min-speakers`, `--max-speakers`).
 
 </details>
 

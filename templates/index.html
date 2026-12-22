@@ -25,7 +25,7 @@
   #picked li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
   #picked button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
   label.block { display: block; margin: 16px 0 6px; font-weight: 600; font-size: 14px; }
-  textarea, select, input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  textarea, select, input[type=text], input[type=number] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
   textarea { min-height: 64px; resize: vertical; }
   .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-top: 16px; }
   .row > div { flex: 1 1 160px; }
@@ -77,6 +77,10 @@
       <div>
         <label class="block" for="language">Language</label>
         <input type="text" id="language" name="language" value="{{ default_language }}" placeholder="auto-detect (e.g. en, es)" maxlength="3">
+      </div>
+      <div style="flex: 0 1 110px">
+        <label class="block" for="num_speakers">Speakers</label>
+        <input type="number" id="num_speakers" name="num_speakers" min="1" max="20" placeholder="auto" {% if not has_hf %}disabled title="Needs HF_TOKEN"{% endif %}>
       </div>
       <div>
         <label class="check"><input type="checkbox" name="analyze" value="1" {% if not has_openai %}disabled{% endif %}> AI analysis <span class="hint">({{ analysis_model }})</span></label>
@@ -168,7 +172,7 @@ const PREVIEWABLE = /\.(txt|md|srt|json)$/i;
 function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(" — "); }
 
 function renderJob(job) {
-  const opts = [job.options.model, job.options.language || "auto", job.options.analyze && "analysis", job.options.burn && "burn"].filter(Boolean).join(" · ");
+  const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.analyze && "analysis", job.options.burn && "burn"].filter(Boolean).join(" · ");
   const head = el("div", { className: "job-head" },
     el("span", { className: "job-src", textContent: job.source, title: job.source }),
     el("span", { className: `chip ${job.status}`, textContent: job.status }));
