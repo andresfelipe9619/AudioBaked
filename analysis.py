@@ -92,7 +92,7 @@ def chunk_text(text, max_chars):
     return [c for c in chunks if c.strip()]
 
 
-def _chat(client, model, instructions, content):
+def chat(client, model, instructions, content):
     response = client.chat.completions.create(
         model=model,
         messages=[
@@ -120,7 +120,7 @@ def _merge_until_fits(client, model, notes, max_chars, log):
             break  # notes can't be grouped any smaller: send them as they are
         log(f"Merging {len(notes)} sets of notes into {len(groups)} (round {round_no})...")
         notes = [
-            _chat(client, model, MERGE_PROMPT, "\n\n".join(group)) if len(group) > 1 else group[0]
+            chat(client, model, MERGE_PROMPT, "\n\n".join(group)) if len(group) > 1 else group[0]
             for group in groups
         ]
     return notes
@@ -136,19 +136,19 @@ def analyze(text, client, model=None, system_prompt="", chunk_chars=None, log=pr
 
     chunks = chunk_text(text, chunk_chars)
     if len(chunks) == 1:
-        return _chat(client, model, system_prompt, f"Analyze this transcript:\n\n{text}"), None
+        return chat(client, model, system_prompt, f"Analyze this transcript:\n\n{text}"), None
 
     log(f"Long transcript ({len(text):,} characters): analyzing in {len(chunks)} chunks...")
     map_prompt = MAP_PROMPT.format(instructions=system_prompt)
     notes = []
     for i, chunk in enumerate(chunks, 1):
         log(f"Chunk {i}/{len(chunks)}...")
-        part = _chat(client, model, map_prompt, f"Transcript part {i} of {len(chunks)}:\n\n{chunk}")
+        part = chat(client, model, map_prompt, f"Transcript part {i} of {len(chunks)}:\n\n{chunk}")
         notes.append(f"## Part {i} of {len(chunks)}\n\n{part}")
 
     merged = _merge_until_fits(client, model, notes, chunk_chars, log)
     log("Writing the final analysis...")
-    analysis = _chat(
+    analysis = chat(
         client, model, system_prompt,
         "Analyze this transcript. It was long, so here are detailed notes taken on its "
         "consecutive parts, in order. Base the analysis on all of them:\n\n" + "\n\n".join(merged),

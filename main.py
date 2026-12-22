@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 import analysis as analysis_lib
+import speakers as speakers_lib
 from downloader import add_download_args, collect_inputs, downloaded, is_url
 
 load_dotenv()
@@ -208,6 +209,26 @@ def save_source_metadata(meta, output_dir):
     return path
 
 
+def name_speakers(transcript, files, output_dir, args):
+    """Apply --speaker-names / --speaker-names-file / --guess-speaker-names. Returns the renamed transcript."""
+    names = getattr(args, "speaker_names", None)
+    names_file = getattr(args, "speaker_names_file", None)
+    guess = getattr(args, "guess_speaker_names", False)
+    if not (names or names_file or guess):
+        return transcript
+    client = get_client() if guess and OPENAI_API_KEY else None
+    mapping = speakers_lib.resolve(
+        transcript, names, names_file, guess, client, getattr(args, "analysis_model", None),
+        log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
+    )
+    if not mapping:
+        return transcript
+    speakers_lib.rename_files(files, mapping)
+    speakers_lib.save_mapping(mapping, output_dir)
+    console.print("🏷️ [green]Speakers:[/green] " + ", ".join(f"{k} → {v}" for k, v in mapping.items()))
+    return speakers_lib.apply_names(transcript, mapping)
+
+
 def process_file(input_path, args, source_video=None):
     """Run the transcription pipeline on a local file. Returns the execution dir."""
     input_basename = os.path.splitext(os.path.basename(input_path))[0]
@@ -219,6 +240,7 @@ def process_file(input_path, args, source_video=None):
 
     srt_path, txt_path, transcript, basename = transcribe(
         input_path, args.model, execution_dir, args.language, speaker_hints(args))
+    transcript = name_speakers(transcript, [txt_path, srt_path], execution_dir, args)
 
     if args.export_only:
         console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
@@ -272,6 +294,11 @@ def main():
     speakers.add_argument("--num-speakers", type=int, metavar="N", help="Exact number of speakers, if known")
     speakers.add_argument("--min-speakers", type=int, metavar="N", help="At least N speakers")
     speakers.add_argument("--max-speakers", type=int, metavar="N", help="At most N speakers")
+    speakers.add_argument("--speaker-names", metavar="NAMES",
+                          help="'Ana,Luis' in order of appearance, or 'SPEAKER_01=Luis,SPEAKER_00=Ana'")
+    speakers.add_argument("--speaker-names-file", metavar="JSON", help="JSON file mapping labels to names")
+    speakers.add_argument("--guess-speaker-names", action="store_true",
+                          help="Let the AI model find names in the conversation (needs OPENAI_API_KEY)")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
     parser.add_argument("--analysis-model", default=None,
                         help=f"Model for --analyze (default: {analysis_lib.DEFAULT_MODEL}; "
@@ -288,6 +315,12 @@ def main():
             parser.error(f"--{name.replace('_', '-')} must be at least 1")
     if args.min_speakers and args.max_speakers and args.min_speakers > args.max_speakers:
         parser.error("--min-speakers cannot be greater than --max-speakers")
+    try:  # check names up front, not after a long transcription
+        speakers_lib.parse_names(args.speaker_names, [])
+        if args.speaker_names_file:
+            speakers_lib.load_names_file(args.speaker_names_file)
+    except (ValueError, OSError) as e:
+        parser.error(str(e))
     if speaker_hints(args) and not HF_TOKEN:
         console.print("⚠️ [yellow]Speaker hints are ignored without HF_TOKEN (no diarization).[/yellow]")
 

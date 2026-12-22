@@ -21,6 +21,7 @@ It ships three command-line tools and a web UI:
 | `main.py`              | The main pipeline: WhisperX transcription + diarization, subtitles, burn-in, GPT analysis, URLs.   |
 | `transcribe_mlx.py`    | Batch transcription of Spanish (Latin American) audio on Apple Silicon with Whisper large-v3 (mlx). |
 | `clean_transcripts.py` | A conservative post-pass: apply your own entity fixes and reflow transcripts into paragraphs.     |
+| `speakers.py`          | Replace `SPEAKER_00` labels with real names in transcripts you already have.                     |
 
 ---
 
@@ -43,6 +44,7 @@ It ships three command-line tools and a web UI:
 - **🌐 Language:** Detected automatically, or set it with `--language es` (faster, and avoids misdetection on short or noisy clips).
 - **🗣️ Speaker diarization (optional):** With a Hugging Face token, every line is labelled (`SPEAKER_00`, `SPEAKER_01`, …). Without one, diarization is skipped and lines are labelled `SPEAKER_UNKNOWN` — transcription still works.
 - **🔢 Speaker count hints:** Tell diarization how many people talk with `--num-speakers 2`, or bound it with `--min-speakers` / `--max-speakers`. This fixes the common "one speaker split in two" or "two speakers merged" mistakes.
+- **🏷️ Speaker names:** Turn `SPEAKER_00` into `Ana` with `--speaker-names "Ana,Luis"` (in order of appearance: the first voice heard is Ana), explicit pairs, a JSON file, or `--guess-speaker-names` to let the AI find names in the conversation ("Hi, I'm Ana", "thanks, Luis"). Names go into the `.txt`, `.srt`, burned-in subtitles and the analysis, and the mapping is saved as `speakers.json`.
 - **⚡ GPU when available:** Uses CUDA (`float16`) if present, otherwise CPU (`int8`).
 - **⚙️ Model choice:** `--model tiny|base|small|medium|large…` to trade speed for accuracy.
 
@@ -200,6 +202,9 @@ python main.py [FILE_OR_URL ...] [options]
 | `--output-dir`           | Where results go. One subfolder is created per input.                                             | `./output` |
 | `--num-speakers`         | Exact number of speakers, if you know it. Needs `HF_TOKEN`.                                       | auto       |
 | `--min-speakers` / `--max-speakers` | Lower / upper bound on the number of speakers. Needs `HF_TOKEN`.                       | auto       |
+| `--speaker-names`        | `"Ana,Luis"` in order of appearance, or `"SPEAKER_01=Luis,SPEAKER_00=Ana"`.                       | —          |
+| `--speaker-names-file`   | JSON file mapping labels to names, e.g. `{"SPEAKER_00": "Ana"}`.                                  | —          |
+| `--guess-speaker-names`  | Let the AI model read names from the conversation. Needs `OPENAI_API_KEY`. Explicit names win.    | Off        |
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
 | `--export-only`          | Only write the transcript files (`.srt`, `.txt`); never render video.                             | Off        |
@@ -250,6 +255,13 @@ python main.py clip1.mp4 clip2.mp4 --export-only --model small --output-dir ./ex
 python main.py interview.mp3 --export-only --num-speakers 2
 ```
 
+**Name the speakers (Ana talks first), or let the AI find the names:**
+
+```bash
+python main.py interview.mp3 --num-speakers 2 --speaker-names "Ana,Luis" --analyze
+python main.py team_call.mp4 --guess-speaker-names --export-only
+```
+
 **Force the language (skip auto-detection):**
 
 ```bash
@@ -290,6 +302,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 |----------------------------|-------------------------------------------------|
 | `<name>.srt`               | Always — subtitles with speaker labels.         |
 | `<name>.txt`               | Always — one `SPEAKER: text` line per segment.  |
+| `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
 | `<name>.mp3`               | `--extract-audio`                               |
 | `<name>_subtitled.mp4`     | `--burn`                                        |
 | `<name>_analysis.md`       | `--analyze`                                     |
@@ -315,6 +328,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
+- *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
 - The job list lives in memory and is cleared when the server stops; output files stay on disk.
 
@@ -345,6 +359,21 @@ python transcribe_mlx.py --urls urls.txt --cookies-from-browser chrome
 ```
 
 Writes `<name>.txt` and `<name>.srt` (plus `source.json` for URLs) to `<output-dir>/<name>/`.
+
+---
+
+## 🏷️ Usage — `speakers.py`
+
+Name the speakers of a transcript you already have, without transcribing again. It rewrites the `.txt` and its sibling `.srt` in place and saves `speakers.json` next to them.
+
+```bash
+python speakers.py output/call/call.txt --names "Ana,Luis"              # in order of appearance
+python speakers.py output/call/call.txt --names "SPEAKER_01=Luis"       # one explicit label
+python speakers.py output/call/call.txt --names-file speakers.json
+python speakers.py output/call/call.txt --guess                         # AI reads names from the conversation
+```
+
+Not sure who `SPEAKER_00` is? Open the `.txt`: the first label is the first voice in the recording. Only `SPEAKER_NN:` labels at the start of a line are replaced, so running it twice is safe.
 
 ---
 
@@ -385,6 +414,7 @@ AudioBaked/
 ├── templates/index.html  # The web UI page
 ├── transcribe_mlx.py     # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
 ├── clean_transcripts.py  # Entity fixes + paragraph reflow for transcripts
+├── speakers.py           # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
 ├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
 ├── tests/                # pytest suite (python -m pytest tests)
 ├── requirements.txt      # Python dependencies
@@ -407,8 +437,7 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Speaker names:** map `SPEAKER_00` → a real name with `--speakers "Ana,Luis"` or a `speakers.json`, or let the AI infer names from the conversation.
-2. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
+1. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
 
 ### 🔧 Foundations
 - [ ] **Per-platform requirements:** move `mlx-whisper` to `requirements-mlx.txt` (or a platform marker) so `pip install` works on Linux and Windows.
@@ -452,6 +481,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Chunked analysis of long transcripts (`--chunk-chars`).
 - [x] Configurable analysis model (`--analysis-model`), organization from `OPENAI_ORG_ID`, OpenAI-compatible providers via `OPENAI_BASE_URL`.
 - [x] Speaker count hints (`--num-speakers`, `--min-speakers`, `--max-speakers`).
+- [x] Speaker names (`--speaker-names`, `--speaker-names-file`, `--guess-speaker-names`, `speakers.py`).
 
 </details>
 
