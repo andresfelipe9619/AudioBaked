@@ -74,6 +74,7 @@ def build_args(options, output_dir):
         language=options.get("language") or None,
         num_speakers=options.get("num_speakers"),
         speaker_names=options.get("speaker_names"),
+        preset=options.get("preset"),
         guess_speaker_names=options.get("guess_speaker_names", False),
         output_dir=output_dir,
         extract_audio=False,
@@ -169,8 +170,12 @@ def _parse_options(form):
         speakers.parse_names(speaker_names, [])  # format check only
     except ValueError as e:
         abort(400, str(e))
+    preset = (form.get("preset") or "").strip() or None
+    if preset and preset not in analysis.list_presets():
+        abort(400, f"Unknown preset: {preset}")
     truthy = ("1", "true", "on", "yes")
     return {
+        "preset": preset,
         "speaker_names": speaker_names or None,
         "guess_speaker_names": form.get("guess_speaker_names", "").lower() in truthy,
         "model": model,
@@ -189,6 +194,8 @@ def index():
         default_language=os.getenv("AUDIOBAKED_LANGUAGE", ""),
         has_openai=bool(os.getenv("OPENAI_API_KEY")),
         analysis_model=analysis.default_model(),
+        presets=analysis.list_presets(),
+        default_preset=None if os.getenv("OPENAI_SYSTEM_PROMPT") else (os.getenv("AUDIOBAKED_PRESET") or analysis.DEFAULT_PRESET),
         has_hf=bool(os.getenv("HF_TOKEN")),
     )
 

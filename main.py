@@ -22,7 +22,6 @@ console = Console()
 
 # === ENVIRONMENT CONFIG ===
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-SYSTEM_PROMPT = os.getenv("OPENAI_SYSTEM_PROMPT", "You are a helpful assistant. Analyze the following transcript.")
 HF_TOKEN = os.getenv("HF_TOKEN")
 
 _client = None
@@ -165,21 +164,25 @@ def burn_subtitles(video_path, srt_path, output_dir=None):
     return output_path
 
 
-def analyze_transcript(text, basename, output_dir, chunk_chars=None, model=None):
+def analyze_transcript(text, basename, output_dir, options=None):
+    """options: the CLI args (or any object with analysis_model, chunk_chars, preset, prompt_file)."""
     if not OPENAI_API_KEY:
         console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping analysis.[/bold yellow]")
         return
 
-    model = model or analysis_lib.default_model()
+    model = getattr(options, "analysis_model", None) or analysis_lib.default_model()
+    system_prompt, prompt_source = analysis_lib.resolve_system_prompt(
+        getattr(options, "preset", None), getattr(options, "prompt_file", None))
     where = os.getenv("OPENAI_BASE_URL") or "OpenAI"
-    console.print(f"🤖 [bold cyan]Sending transcript to {where} for analysis ({model})...[/bold cyan]")
+    console.print(f"🤖 [bold cyan]Sending transcript to {where} for analysis "
+                  f"({model}, {prompt_source})...[/bold cyan]")
 
     analysis, notes = analysis_lib.analyze(
         text,
         client=get_client(),
         model=model,
-        system_prompt=SYSTEM_PROMPT,
-        chunk_chars=chunk_chars,
+        system_prompt=system_prompt,
+        chunk_chars=getattr(options, "chunk_chars", None),
         log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
     )
 
@@ -248,8 +251,7 @@ def process_file(input_path, args, source_video=None):
         burn_subtitles(source_video or input_path, srt_path, execution_dir)
 
     if args.analyze:
-        analyze_transcript(transcript, basename, execution_dir,
-                           getattr(args, "chunk_chars", None), getattr(args, "analysis_model", None))
+        analyze_transcript(transcript, basename, execution_dir, args)
 
     return execution_dir
 
@@ -300,6 +302,11 @@ def main():
     speakers.add_argument("--guess-speaker-names", action="store_true",
                           help="Let the AI model find names in the conversation (needs OPENAI_API_KEY)")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
+    parser.add_argument("--preset", default=None,
+                        help="Analysis prompt preset: " + ", ".join(analysis_lib.list_presets())
+                             + " (default: OPENAI_SYSTEM_PROMPT, else AUDIOBAKED_PRESET, else general)")
+    parser.add_argument("--prompt-file", default=None, help="Use the analysis instructions in this file")
+    parser.add_argument("--list-presets", action="store_true", help="Show the analysis presets and exit")
     parser.add_argument("--analysis-model", default=None,
                         help=f"Model for --analyze (default: {analysis_lib.DEFAULT_MODEL}; "
                              "env: AUDIOBAKED_ANALYSIS_MODEL)")
@@ -309,6 +316,16 @@ def main():
     add_download_args(parser)
 
     args = parser.parse_args()
+
+    if args.list_presets:
+        for name in analysis_lib.list_presets():
+            first_line = analysis_lib.load_preset(name).splitlines()[0]
+            console.print(f"[bold]{name:12}[/bold] {first_line}")
+        return
+    try:  # catch a bad preset or prompt file before a long transcription
+        analysis_lib.resolve_system_prompt(args.preset, args.prompt_file)
+    except (ValueError, OSError) as e:
+        parser.error(str(e))
 
     for name in ("num_speakers", "min_speakers", "max_speakers"):
         if getattr(args, name) is not None and getattr(args, name) < 1:
@@ -334,7 +351,7 @@ def main():
 
         basename = os.path.splitext(os.path.basename(args.analyze_transcript))[0]
         output_dir = os.path.dirname(args.analyze_transcript)
-        analyze_transcript(transcript_text, basename, output_dir, args.chunk_chars, args.analysis_model)
+        analyze_transcript(transcript_text, basename, output_dir, args)
         return
 
     inputs = collect_inputs(args.file, args.urls)
