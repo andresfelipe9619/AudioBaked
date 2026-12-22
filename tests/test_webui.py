@@ -115,3 +115,16 @@ def test_files_outside_a_finished_job_are_not_served(app):
     job = wait_for(client, r.get_json()[0]["id"])
     for name in ("../../etc/passwd", "..%2F..%2Fetc%2Fpasswd", "other.txt"):
         assert client.get(f"/api/jobs/{job['id']}/files/{name}").status_code == 404
+
+
+def test_ask_endpoint(app, tmp_path, monkeypatch):
+    client, _ = app
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    out = tmp_path / "out" / "call"
+    out.mkdir(parents=True)
+    (out / "call.txt").write_text("SPEAKER_00: the budget is ten thousand\n", encoding="utf-8")
+    r = client.post("/api/ask", json={"question": "budget?"})
+    data = r.get_json()
+    assert r.status_code == 200 and data["answer"] is None and data["recordings"] == 1
+    assert data["sources"][0]["label"] == "call" and "ten thousand" in data["sources"][0]["text"]
+    assert client.post("/api/ask", json={"question": "  "}).status_code == 400

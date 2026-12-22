@@ -28,6 +28,7 @@ from flask import Flask, abort, jsonify, render_template, request, send_from_dir
 from werkzeug.utils import secure_filename
 
 import analysis
+import ask as ask_lib
 import subtitles
 import translate
 import speakers
@@ -225,6 +226,28 @@ def index():
         default_preset=None if os.getenv("OPENAI_SYSTEM_PROMPT") else (os.getenv("AUDIOBAKED_PRESET") or analysis.DEFAULT_PRESET),
         has_hf=bool(os.getenv("HF_TOKEN")),
     )
+
+
+@app.post("/api/ask")
+def ask_recordings():
+    """Search (and, with OPENAI_API_KEY, answer) across every transcript in the output folder."""
+    data = request.get_json(silent=True) or request.form
+    question = str(data.get("question") or "").strip()[:500]
+    if not question:
+        abort(400, "Type a question.")
+    client = None
+    if os.getenv("OPENAI_API_KEY"):
+        from openai import OpenAI
+        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    try:
+        result = ask_lib.ask(question, app.config["OUTPUT_DIR"], client, analysis.default_model())
+    except Exception as e:  # the AI provider failed: still show the passages
+        traceback.print_exc()
+        result = ask_lib.ask(question, app.config["OUTPUT_DIR"])
+        result["error"] = str(e)
+    result["sources"] = [{"label": ask_lib.label(p), "title": p.get("title"), "text": p["text"]}
+                         for p in result["sources"]]
+    return jsonify(result)
 
 
 @app.post("/api/jobs")
