@@ -711,7 +711,34 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-Everything on the list is built 🎉. New ideas go here.
+1. [ ] **End-to-end smoke test:** a CI job that runs the real pipeline with the `tiny` model on a 5-second clip, so a broken WhisperX/torch release (like the `torchaudio` mismatch fixed earlier) is caught before users hit it.
+2. [ ] **Cancel a job:** stop a running or queued job from the web UI.
+3. [ ] **Progress in the web UI:** a percentage or stage bar (downloading → transcribing → aligning → speakers → AI) instead of only log lines.
+4. [ ] **Editor: split, merge and find & replace:** split a line at the cursor, join two lines, and replace a misheard word everywhere (optionally saving it to `transcript_fixes.json`).
+5. [ ] **Low-confidence words:** keep WhisperX's word scores and highlight doubtful words in the editor, so you know where to listen.
+
+### 🗣️ Speakers
+- [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
+- [ ] **Speaker stats:** talk time per person, turns and longest monologue, in the analysis and the web UI.
+
+### 🎙️ Transcription
+- [ ] **Mixed languages:** better handling of recordings that switch between Spanish and English mid-conversation.
+- [ ] **Live mode:** transcribe from the microphone in near real time, then process the full recording when it ends.
+- [ ] **Faster CPU path:** an option to use `faster-whisper`/`whisper.cpp` directly on machines without a GPU.
+
+### 📤 Exports & sharing
+- [ ] **Meeting minutes as DOCX/PDF:** summary, decisions and action items in a document you can send.
+- [ ] **Send results somewhere:** a webhook, email or Slack message when a job finishes (handy with `--watch`).
+- [ ] **Audiograms:** a waveform video with captions for podcast clips without video.
+- [ ] **Notion / Google Docs export** of transcripts and analyses.
+
+### 🔎 Ask your recordings
+- [ ] **Semantic search:** optional embeddings, so questions match passages that use different words.
+- [ ] **Ask one recording:** an *Ask* box in the editor, with answers that jump to the right moment in the audio.
+
+### 🛡️ Web UI for a team
+- [ ] **Password or token:** simple protection for `--host 0.0.0.0` on a shared network.
+- [ ] **Two workers on a big GPU:** run more than one job at a time when memory allows.
 
 <details>
 <summary>✅ Done</summary>
