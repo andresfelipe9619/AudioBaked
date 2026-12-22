@@ -25,7 +25,7 @@
   #picked li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
   #picked button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
   label.block { display: block; margin: 16px 0 6px; font-weight: 600; font-size: 14px; }
-  textarea, select, input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  textarea, select, input[type=text], input[type=number] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
   textarea { min-height: 64px; resize: vertical; }
   .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-top: 16px; }
   .row > div { flex: 1 1 160px; }
@@ -68,6 +68,16 @@
     <textarea id="urls" name="urls" placeholder="https://www.youtube.com/watch?v=…"></textarea>
 
     <div class="row">
+      <div style="flex: 2 1 260px">
+        <label class="block" for="speaker_names">Speaker names</label>
+        <input type="text" id="speaker_names" name="speaker_names" placeholder="Ana, Luis (in order of appearance)" {% if not has_hf %}disabled title="Needs HF_TOKEN"{% endif %}>
+      </div>
+      <div style="flex: 1 1 200px">
+        <label class="check"><input type="checkbox" name="guess_speaker_names" value="1" {% if not (has_hf and has_openai) %}disabled title="Needs HF_TOKEN and OPENAI_API_KEY"{% endif %}> Guess names with AI</label>
+      </div>
+    </div>
+
+    <div class="row">
       <div>
         <label class="block" for="model">Model</label>
         <select id="model" name="model">
@@ -78,8 +88,16 @@
         <label class="block" for="language">Language</label>
         <input type="text" id="language" name="language" value="{{ default_language }}" placeholder="auto-detect (e.g. en, es)" maxlength="3">
       </div>
+      <div style="flex: 0 1 110px">
+        <label class="block" for="num_speakers">Speakers</label>
+        <input type="number" id="num_speakers" name="num_speakers" min="1" max="20" placeholder="auto" {% if not has_hf %}disabled title="Needs HF_TOKEN"{% endif %}>
+      </div>
       <div>
         <label class="check"><input type="checkbox" name="analyze" value="1" {% if not has_openai %}disabled{% endif %}> AI analysis <span class="hint">({{ analysis_model }})</span></label>
+        <select name="preset" aria-label="Analysis preset" {% if not has_openai %}disabled{% endif %} style="margin: 2px 0 6px">
+          {% if not default_preset %}<option value="">custom (OPENAI_SYSTEM_PROMPT)</option>{% endif %}
+          {% for p in presets %}<option value="{{ p }}" {% if p == default_preset %}selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
         <label class="check"><input type="checkbox" name="burn" value="1"> Burn subtitles into video</label>
       </div>
       <div style="flex:0 0 auto"><button class="primary" id="start" type="submit">Bake it</button></div>
@@ -168,7 +186,7 @@ const PREVIEWABLE = /\.(txt|md|srt|json)$/i;
 function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(" — "); }
 
 function renderJob(job) {
-  const opts = [job.options.model, job.options.language || "auto", job.options.analyze && "analysis", job.options.burn && "burn"].filter(Boolean).join(" · ");
+  const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.speaker_names, job.options.guess_speaker_names && "guess names", job.options.analyze && `analysis${job.options.preset ? ` (${job.options.preset})` : ""}`, job.options.burn && "burn"].filter(Boolean).join(" · ");
   const head = el("div", { className: "job-head" },
     el("span", { className: "job-src", textContent: job.source, title: job.source }),
     el("span", { className: `chip ${job.status}`, textContent: job.status }));

@@ -37,6 +37,55 @@ repetition but keep every distinct fact, decision, action item (with owner),
 name, number and open question. Do not write a final report."""
 
 
+PROMPTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
+DEFAULT_PRESET = "general"
+PRESET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+def preset_dirs():
+    """Your own presets (AUDIOBAKED_PROMPTS_DIR) first, then the built-in prompts/ folder."""
+    dirs = []
+    if os.getenv("AUDIOBAKED_PROMPTS_DIR"):
+        dirs.append(os.path.expanduser(os.getenv("AUDIOBAKED_PROMPTS_DIR")))
+    dirs.append(PROMPTS_DIR)
+    return dirs
+
+
+def list_presets():
+    names = set()
+    for directory in preset_dirs():
+        if os.path.isdir(directory):
+            names.update(n[:-3] for n in os.listdir(directory)
+                         if n.endswith(".md") and PRESET_NAME_RE.match(n[:-3]))
+    return sorted(names)
+
+
+def load_preset(name):
+    name = (name or "").strip().lower()
+    if not PRESET_NAME_RE.match(name):
+        raise ValueError(f"Invalid preset name: {name!r}")
+    for directory in preset_dirs():
+        path = os.path.join(directory, f"{name}.md")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+    raise ValueError(f"Unknown preset {name!r}. Available: {', '.join(list_presets())}")
+
+
+def resolve_system_prompt(preset=None, prompt_file=None):
+    """Returns (prompt, source). Precedence: --prompt-file, --preset,
+    OPENAI_SYSTEM_PROMPT, AUDIOBAKED_PRESET, then the "general" preset."""
+    if prompt_file:
+        with open(prompt_file, encoding="utf-8") as f:
+            return f.read().strip(), f"file {prompt_file}"
+    if preset:
+        return load_preset(preset), f"preset {preset}"
+    if os.getenv("OPENAI_SYSTEM_PROMPT"):
+        return os.getenv("OPENAI_SYSTEM_PROMPT"), "OPENAI_SYSTEM_PROMPT"
+    env_preset = os.getenv("AUDIOBAKED_PRESET") or DEFAULT_PRESET
+    return load_preset(env_preset), f"preset {env_preset}"
+
+
 def default_model():
     return os.getenv("AUDIOBAKED_ANALYSIS_MODEL") or DEFAULT_MODEL
 
@@ -92,7 +141,7 @@ def chunk_text(text, max_chars):
     return [c for c in chunks if c.strip()]
 
 
-def _chat(client, model, instructions, content):
+def chat(client, model, instructions, content):
     response = client.chat.completions.create(
         model=model,
         messages=[
@@ -120,7 +169,7 @@ def _merge_until_fits(client, model, notes, max_chars, log):
             break  # notes can't be grouped any smaller: send them as they are
         log(f"Merging {len(notes)} sets of notes into {len(groups)} (round {round_no})...")
         notes = [
-            _chat(client, model, MERGE_PROMPT, "\n\n".join(group)) if len(group) > 1 else group[0]
+            chat(client, model, MERGE_PROMPT, "\n\n".join(group)) if len(group) > 1 else group[0]
             for group in groups
         ]
     return notes
@@ -136,19 +185,19 @@ def analyze(text, client, model=None, system_prompt="", chunk_chars=None, log=pr
 
     chunks = chunk_text(text, chunk_chars)
     if len(chunks) == 1:
-        return _chat(client, model, system_prompt, f"Analyze this transcript:\n\n{text}"), None
+        return chat(client, model, system_prompt, f"Analyze this transcript:\n\n{text}"), None
 
     log(f"Long transcript ({len(text):,} characters): analyzing in {len(chunks)} chunks...")
     map_prompt = MAP_PROMPT.format(instructions=system_prompt)
     notes = []
     for i, chunk in enumerate(chunks, 1):
         log(f"Chunk {i}/{len(chunks)}...")
-        part = _chat(client, model, map_prompt, f"Transcript part {i} of {len(chunks)}:\n\n{chunk}")
+        part = chat(client, model, map_prompt, f"Transcript part {i} of {len(chunks)}:\n\n{chunk}")
         notes.append(f"## Part {i} of {len(chunks)}\n\n{part}")
 
     merged = _merge_until_fits(client, model, notes, chunk_chars, log)
     log("Writing the final analysis...")
-    analysis = _chat(
+    analysis = chat(
         client, model, system_prompt,
         "Analyze this transcript. It was long, so here are detailed notes taken on its "
         "consecutive parts, in order. Base the analysis on all of them:\n\n" + "\n\n".join(merged),

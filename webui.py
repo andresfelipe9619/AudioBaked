@@ -28,6 +28,7 @@ from flask import Flask, abort, jsonify, render_template, request, send_from_dir
 from werkzeug.utils import secure_filename
 
 import analysis
+import speakers
 
 load_dotenv()  # before the first page load, so the page sees OPENAI_API_KEY etc.
 
@@ -71,6 +72,10 @@ def build_args(options, output_dir):
     return SimpleNamespace(
         model=options.get("model") or "medium",
         language=options.get("language") or None,
+        num_speakers=options.get("num_speakers"),
+        speaker_names=options.get("speaker_names"),
+        preset=options.get("preset"),
+        guess_speaker_names=options.get("guess_speaker_names", False),
         output_dir=output_dir,
         extract_audio=False,
         burn=burn,
@@ -157,10 +162,25 @@ def _parse_options(form):
     language = (form.get("language") or "").strip().lower()
     if language and not (language.isalpha() and 2 <= len(language) <= 3):
         abort(400, f"Invalid language code: {language}")
+    num_speakers = (form.get("num_speakers") or "").strip()
+    if num_speakers and not (num_speakers.isdigit() and 1 <= int(num_speakers) <= 20):
+        abort(400, f"Speakers must be a number from 1 to 20, not {num_speakers!r}")
+    speaker_names = (form.get("speaker_names") or "").strip()[:500]
+    try:
+        speakers.parse_names(speaker_names, [])  # format check only
+    except ValueError as e:
+        abort(400, str(e))
+    preset = (form.get("preset") or "").strip() or None
+    if preset and preset not in analysis.list_presets():
+        abort(400, f"Unknown preset: {preset}")
     truthy = ("1", "true", "on", "yes")
     return {
+        "preset": preset,
+        "speaker_names": speaker_names or None,
+        "guess_speaker_names": form.get("guess_speaker_names", "").lower() in truthy,
         "model": model,
         "language": language or None,
+        "num_speakers": int(num_speakers) if num_speakers else None,
         "analyze": form.get("analyze", "").lower() in truthy,
         "burn": form.get("burn", "").lower() in truthy,
     }
@@ -174,6 +194,8 @@ def index():
         default_language=os.getenv("AUDIOBAKED_LANGUAGE", ""),
         has_openai=bool(os.getenv("OPENAI_API_KEY")),
         analysis_model=analysis.default_model(),
+        presets=analysis.list_presets(),
+        default_preset=None if os.getenv("OPENAI_SYSTEM_PROMPT") else (os.getenv("AUDIOBAKED_PRESET") or analysis.DEFAULT_PRESET),
         has_hf=bool(os.getenv("HF_TOKEN")),
     )
 

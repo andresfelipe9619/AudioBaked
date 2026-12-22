@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 import analysis as analysis_lib
+import speakers as speakers_lib
 from downloader import add_download_args, collect_inputs, downloaded, is_url
 
 load_dotenv()
@@ -21,7 +22,6 @@ console = Console()
 
 # === ENVIRONMENT CONFIG ===
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-SYSTEM_PROMPT = os.getenv("OPENAI_SYSTEM_PROMPT", "You are a helpful assistant. Analyze the following transcript.")
 HF_TOKEN = os.getenv("HF_TOKEN")
 
 _client = None
@@ -54,7 +54,26 @@ def extract_audio(video_path, output_dir):
     return audio_path
 
 
-def transcribe(file_path, model_size, output_dir, language=None):
+def load_diarization_pipeline(device):
+    # Imported explicitly: whisperx only loads its diarize module on demand.
+    from whisperx.diarize import DiarizationPipeline
+    try:
+        return DiarizationPipeline(token=HF_TOKEN, device=device)
+    except TypeError:  # WhisperX releases before the pyannote 4 upgrade
+        return DiarizationPipeline(use_auth_token=HF_TOKEN, device=device)
+
+
+def speaker_hints(args):
+    """--num/--min/--max-speakers as DiarizationPipeline keyword arguments."""
+    hints = {
+        "num_speakers": getattr(args, "num_speakers", None),
+        "min_speakers": getattr(args, "min_speakers", None),
+        "max_speakers": getattr(args, "max_speakers", None),
+    }
+    return {k: v for k, v in hints.items() if v}
+
+
+def transcribe(file_path, model_size, output_dir, language=None, speaker_count=None):
     lang_label = language or "auto-detect"
     console.print(f"🎤 [bold cyan]Transcribing with WhisperX ({model_size}, language: {lang_label})...[/bold cyan]")
 
@@ -65,7 +84,7 @@ def transcribe(file_path, model_size, output_dir, language=None):
         Speaker diarization will be skipped (all lines labelled SPEAKER_UNKNOWN).
 
         1.  Visit [link=https://hf.co/settings/tokens]https://hf.co/settings/tokens[/link] to create an access token.
-        2.  Accept the user conditions for the model at [link=https://hf.co/pyannote/segmentation-3.0]https://hf.co/pyannote/segmentation-3.0[/link].
+        2.  Accept the user conditions for the model at [link=https://hf.co/pyannote/speaker-diarization-community-1]https://hf.co/pyannote/speaker-diarization-community-1[/link].
         3.  Create a file named `.env` in the same directory as `main.py` and add the following line:
             HF_TOKEN='your_token_here'
         """)
@@ -97,8 +116,10 @@ def transcribe(file_path, model_size, output_dir, language=None):
 
     # 3. Assign speaker labels
     if HF_TOKEN:
-        diarize_model = whisperx.diarize.DiarizationPipeline(use_auth_token=HF_TOKEN, device=device)
-        diarize_segments = diarize_model(audio)
+        diarize_model = load_diarization_pipeline(device)
+        if speaker_count:
+            console.print(f"🗣️ [dim]Speaker hints:[/dim] {speaker_count}")
+        diarize_segments = diarize_model(audio, **(speaker_count or {}))
         result = whisperx.assign_word_speakers(diarize_segments, result)
 
     basename = os.path.splitext(os.path.basename(file_path))[0]
@@ -143,21 +164,25 @@ def burn_subtitles(video_path, srt_path, output_dir=None):
     return output_path
 
 
-def analyze_transcript(text, basename, output_dir, chunk_chars=None, model=None):
+def analyze_transcript(text, basename, output_dir, options=None):
+    """options: the CLI args (or any object with analysis_model, chunk_chars, preset, prompt_file)."""
     if not OPENAI_API_KEY:
         console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping analysis.[/bold yellow]")
         return
 
-    model = model or analysis_lib.default_model()
+    model = getattr(options, "analysis_model", None) or analysis_lib.default_model()
+    system_prompt, prompt_source = analysis_lib.resolve_system_prompt(
+        getattr(options, "preset", None), getattr(options, "prompt_file", None))
     where = os.getenv("OPENAI_BASE_URL") or "OpenAI"
-    console.print(f"🤖 [bold cyan]Sending transcript to {where} for analysis ({model})...[/bold cyan]")
+    console.print(f"🤖 [bold cyan]Sending transcript to {where} for analysis "
+                  f"({model}, {prompt_source})...[/bold cyan]")
 
     analysis, notes = analysis_lib.analyze(
         text,
         client=get_client(),
         model=model,
-        system_prompt=SYSTEM_PROMPT,
-        chunk_chars=chunk_chars,
+        system_prompt=system_prompt,
+        chunk_chars=getattr(options, "chunk_chars", None),
         log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
     )
 
@@ -187,6 +212,26 @@ def save_source_metadata(meta, output_dir):
     return path
 
 
+def name_speakers(transcript, files, output_dir, args):
+    """Apply --speaker-names / --speaker-names-file / --guess-speaker-names. Returns the renamed transcript."""
+    names = getattr(args, "speaker_names", None)
+    names_file = getattr(args, "speaker_names_file", None)
+    guess = getattr(args, "guess_speaker_names", False)
+    if not (names or names_file or guess):
+        return transcript
+    client = get_client() if guess and OPENAI_API_KEY else None
+    mapping = speakers_lib.resolve(
+        transcript, names, names_file, guess, client, getattr(args, "analysis_model", None),
+        log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
+    )
+    if not mapping:
+        return transcript
+    speakers_lib.rename_files(files, mapping)
+    speakers_lib.save_mapping(mapping, output_dir)
+    console.print("🏷️ [green]Speakers:[/green] " + ", ".join(f"{k} → {v}" for k, v in mapping.items()))
+    return speakers_lib.apply_names(transcript, mapping)
+
+
 def process_file(input_path, args, source_video=None):
     """Run the transcription pipeline on a local file. Returns the execution dir."""
     input_basename = os.path.splitext(os.path.basename(input_path))[0]
@@ -196,7 +241,9 @@ def process_file(input_path, args, source_video=None):
     if args.extract_audio:
         input_path = extract_audio(input_path, execution_dir)
 
-    srt_path, txt_path, transcript, basename = transcribe(input_path, args.model, execution_dir, args.language)
+    srt_path, txt_path, transcript, basename = transcribe(
+        input_path, args.model, execution_dir, args.language, speaker_hints(args))
+    transcript = name_speakers(transcript, [txt_path, srt_path], execution_dir, args)
 
     if args.export_only:
         console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
@@ -204,8 +251,7 @@ def process_file(input_path, args, source_video=None):
         burn_subtitles(source_video or input_path, srt_path, execution_dir)
 
     if args.analyze:
-        analyze_transcript(transcript, basename, execution_dir,
-                           getattr(args, "chunk_chars", None), getattr(args, "analysis_model", None))
+        analyze_transcript(transcript, basename, execution_dir, args)
 
     return execution_dir
 
@@ -246,7 +292,21 @@ def main():
     parser.add_argument("--language", default=os.getenv("AUDIOBAKED_LANGUAGE"),
                         help="Spoken language code, e.g. en, es, pt (default: auto-detect; env: AUDIOBAKED_LANGUAGE)")
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
+    speakers = parser.add_argument_group("Speaker diarization (needs HF_TOKEN)")
+    speakers.add_argument("--num-speakers", type=int, metavar="N", help="Exact number of speakers, if known")
+    speakers.add_argument("--min-speakers", type=int, metavar="N", help="At least N speakers")
+    speakers.add_argument("--max-speakers", type=int, metavar="N", help="At most N speakers")
+    speakers.add_argument("--speaker-names", metavar="NAMES",
+                          help="'Ana,Luis' in order of appearance, or 'SPEAKER_01=Luis,SPEAKER_00=Ana'")
+    speakers.add_argument("--speaker-names-file", metavar="JSON", help="JSON file mapping labels to names")
+    speakers.add_argument("--guess-speaker-names", action="store_true",
+                          help="Let the AI model find names in the conversation (needs OPENAI_API_KEY)")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
+    parser.add_argument("--preset", default=None,
+                        help="Analysis prompt preset: " + ", ".join(analysis_lib.list_presets())
+                             + " (default: OPENAI_SYSTEM_PROMPT, else AUDIOBAKED_PRESET, else general)")
+    parser.add_argument("--prompt-file", default=None, help="Use the analysis instructions in this file")
+    parser.add_argument("--list-presets", action="store_true", help="Show the analysis presets and exit")
     parser.add_argument("--analysis-model", default=None,
                         help=f"Model for --analyze (default: {analysis_lib.DEFAULT_MODEL}; "
                              "env: AUDIOBAKED_ANALYSIS_MODEL)")
@@ -256,6 +316,30 @@ def main():
     add_download_args(parser)
 
     args = parser.parse_args()
+
+    if args.list_presets:
+        for name in analysis_lib.list_presets():
+            first_line = analysis_lib.load_preset(name).splitlines()[0]
+            console.print(f"[bold]{name:12}[/bold] {first_line}")
+        return
+    try:  # catch a bad preset or prompt file before a long transcription
+        analysis_lib.resolve_system_prompt(args.preset, args.prompt_file)
+    except (ValueError, OSError) as e:
+        parser.error(str(e))
+
+    for name in ("num_speakers", "min_speakers", "max_speakers"):
+        if getattr(args, name) is not None and getattr(args, name) < 1:
+            parser.error(f"--{name.replace('_', '-')} must be at least 1")
+    if args.min_speakers and args.max_speakers and args.min_speakers > args.max_speakers:
+        parser.error("--min-speakers cannot be greater than --max-speakers")
+    try:  # check names up front, not after a long transcription
+        speakers_lib.parse_names(args.speaker_names, [])
+        if args.speaker_names_file:
+            speakers_lib.load_names_file(args.speaker_names_file)
+    except (ValueError, OSError) as e:
+        parser.error(str(e))
+    if speaker_hints(args) and not HF_TOKEN:
+        console.print("⚠️ [yellow]Speaker hints are ignored without HF_TOKEN (no diarization).[/yellow]")
 
     if args.analyze_transcript:
         if not os.path.isfile(args.analyze_transcript):
@@ -267,7 +351,7 @@ def main():
 
         basename = os.path.splitext(os.path.basename(args.analyze_transcript))[0]
         output_dir = os.path.dirname(args.analyze_transcript)
-        analyze_transcript(transcript_text, basename, output_dir, args.chunk_chars, args.analysis_model)
+        analyze_transcript(transcript_text, basename, output_dir, args)
         return
 
     inputs = collect_inputs(args.file, args.urls)
