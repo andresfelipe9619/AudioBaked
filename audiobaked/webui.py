@@ -6,16 +6,22 @@ Run:
 
 Drop audio/video files (or paste URLs), pick options, and the files are run
 through the same pipeline as main.py. Jobs run one at a time in a background
-worker (models are heavy); the page polls for status and lists the outputs.
-Uploaded files are stored in a temp folder and deleted after processing.
+worker (models are heavy); the page polls for status, shows each job's log
+as it runs, and lists the outputs. Uploaded files are stored in a temp folder
+and deleted after processing. The job list is saved in the output folder
+(.audiobaked-jobs.json), so it survives a restart. /edit opens the transcript
+editor.
 
 The server binds to 127.0.0.1 by default. It has no authentication, so only
 use --host 0.0.0.0 on a network you trust.
 """
 import argparse
+import contextlib
+import json
 import os
 import queue
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -26,8 +32,10 @@ from types import SimpleNamespace
 from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 from werkzeug.utils import secure_filename
+from rich.console import Console
 
 from audiobaked import analysis
+from audiobaked import editor
 from audiobaked import ask as ask_lib
 from audiobaked import subtitles
 from audiobaked import translate
@@ -38,6 +46,12 @@ MODELS = ["tiny", "base", "small", "medium", "large-v2", "large-v3"]
 AUDIO_SUFFIXES = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma")
 PREVIEW_SUFFIXES = (".txt", ".md", ".srt", ".vtt", ".json", ".csv")
 PREVIEW_MAX_CHARS = 200_000
+JOBS_FILE = ".audiobaked-jobs.json"
+LOG_LINES = 300  # per job, the most recent
+FINISHED = ("done", "failed", "interrupted")
+# What is saved of a job; uploads (_path, _upload_dir) are temporary and not kept.
+SAVED_KEYS = ("id", "kind", "source", "status", "options", "created_at", "started_at", "finished_at",
+              "files", "error", "log", "recording", "_dir")
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("AUDIOBAKED_MAX_UPLOAD_MB", "2048")) * 1024 * 1024
@@ -61,6 +75,93 @@ def get_pipeline():
 def _set(job_id, **fields):
     with _jobs_lock:
         _jobs[job_id].update(fields)
+        _save_jobs()
+
+
+def _save_jobs():
+    """Write the job list to the output folder. Call with _jobs_lock held."""
+    path = os.path.join(app.config["OUTPUT_DIR"], JOBS_FILE)
+    data = [{k: job.get(k) for k in SAVED_KEYS} for job in _jobs.values()]
+    try:
+        os.makedirs(app.config["OUTPUT_DIR"], exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(path + ".tmp", path)
+    except OSError as e:  # never fail a job over the list
+        print(f"Could not save the job list: {e}", file=sys.stderr)
+
+
+def load_jobs(output_dir):
+    """Restore the job list saved by an earlier run. Jobs it left unfinished are marked interrupted."""
+    try:
+        with open(os.path.join(output_dir, JOBS_FILE), encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    with _jobs_lock:
+        for job in saved if isinstance(saved, list) else []:
+            if not isinstance(job, dict) or not job.get("id"):
+                continue
+            job = {k: job.get(k) for k in SAVED_KEYS}
+            job["log"] = job.get("log") or []
+            job["files"] = job.get("files") or []
+            if job["status"] not in FINISHED:
+                job.update(status="interrupted", error="The server stopped before this job finished. Add it again.")
+            if job["status"] == "done":
+                if job.get("_dir") and os.path.isdir(job["_dir"]):
+                    job["files"] = list_outputs(job["_dir"])  # files may have changed since
+                else:
+                    job["files"] = []
+            _jobs[job["id"]] = job
+        _save_jobs()
+        return len(_jobs)
+
+
+def _append_log(job_id, lines):
+    with _jobs_lock:
+        log = _jobs[job_id].setdefault("log", [])
+        log.extend(lines)
+        del log[:-LOG_LINES]
+
+
+class JobLog:
+    """File-like object for a rich Console: keeps the job's lines, and still prints to the terminal."""
+
+    def __init__(self, job_id):
+        self.job_id, self._partial = job_id, ""
+
+    def write(self, text):
+        if sys.__stdout__:
+            sys.__stdout__.write(text)
+        lines = (self._partial + text).split("\n")
+        self._partial = lines.pop()
+        lines = [line.rstrip() for line in lines]
+        if lines:
+            _append_log(self.job_id, lines)
+        return len(text)
+
+    def flush(self):
+        if sys.__stdout__:
+            sys.__stdout__.flush()
+        if self._partial:
+            _append_log(self.job_id, [self._partial.rstrip()])
+            self._partial = ""
+
+
+@contextlib.contextmanager
+def capture_log(job_id, modules):
+    """Send the pipeline's console output (main.py, downloader.py) to the job's log while it runs."""
+    writer = JobLog(job_id)
+    console = Console(file=writer, width=100, no_color=True, highlight=False, soft_wrap=True)
+    saved = [(m, m.console) for m in modules if hasattr(m, "console")]
+    for module, _ in saved:
+        module.console = console
+    try:
+        yield
+    finally:
+        writer.flush()
+        for module, original in saved:
+            module.console = original
 
 
 def _public(job):
@@ -96,6 +197,7 @@ def build_args(options, output_dir):
         cookies_from_browser=os.getenv("AUDIOBAKED_COOKIES_FROM_BROWSER"),
         cookies=None,
         keep_media=None,
+        listen_copy=os.getenv("AUDIOBAKED_LISTEN_COPY", "1") != "0",
     )
 
 
@@ -107,17 +209,22 @@ def run_job(job_id):
     try:
         pipeline = get_pipeline()
         args = build_args(options, app.config["OUTPUT_DIR"])
-        if kind == "url":
-            execution_dir = pipeline.process_url(source, args)
-        else:
-            if job["_path"].lower().endswith(AUDIO_SUFFIXES):
-                args.burn, args.export_only = False, True  # nothing to burn into
-                with _jobs_lock:
-                    _jobs[job_id]["options"]["burn"] = False
-            execution_dir = pipeline.process_file(job["_path"], args)
-        _set(job_id, status="done", _dir=execution_dir, files=list_outputs(execution_dir))
+        from audiobaked import downloader
+        with capture_log(job_id, [pipeline, downloader]):
+            if kind == "url":
+                execution_dir = pipeline.process_url(source, args)
+            else:
+                if job["_path"].lower().endswith(AUDIO_SUFFIXES):
+                    args.burn, args.export_only = False, True  # nothing to burn into
+                    with _jobs_lock:
+                        _jobs[job_id]["options"]["burn"] = False
+                execution_dir = pipeline.process_file(job["_path"], args)
+        _set(job_id, status="done", _dir=execution_dir, files=list_outputs(execution_dir),
+             recording=os.path.basename(execution_dir) if editor.recording_dir(
+                 os.path.dirname(execution_dir), os.path.basename(execution_dir)) else None)
     except Exception as e:  # report the failure in the UI, keep the worker alive
         traceback.print_exc()
+        _append_log(job_id, [f"Error: {e}"])
         _set(job_id, status="failed", error=str(e) or e.__class__.__name__)
     finally:
         _set(job_id, finished_at=time.time())
@@ -154,11 +261,14 @@ def _new_job(kind, source, options, **private):
         "created_at": time.time(),
         "files": [],
         "error": None,
+        "log": [],
+        "recording": None,
         "_options": options,
         **private,
     }
     with _jobs_lock:
         _jobs[job_id] = job
+        _save_jobs()
     _queue.put(job_id)
     return job
 
@@ -279,7 +389,7 @@ def create_jobs():
 def list_jobs():
     with _jobs_lock:
         jobs = sorted(_jobs.values(), key=lambda j: j["created_at"], reverse=True)
-        return jsonify([_public(j) for j in jobs])
+        return jsonify([_public(dict(j, log=list(j.get("log") or []))) for j in jobs])
 
 
 def _get_job(job_id):
@@ -287,12 +397,67 @@ def _get_job(job_id):
         job = _jobs.get(job_id)
         if not job:
             abort(404)
-        return dict(job)
+        return dict(job, log=list(job.get("log") or []))
 
 
 @app.get("/api/jobs/<job_id>")
 def get_job(job_id):
     return jsonify(_public(_get_job(job_id)))
+
+
+@app.delete("/api/jobs/<job_id>")
+def remove_job(job_id):
+    """Remove a finished job from the list. Its output files stay on disk."""
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if not job:
+            abort(404)
+        if job["status"] not in FINISHED:
+            abort(400, "Only finished jobs can be removed.")
+        del _jobs[job_id]
+        _save_jobs()
+    return "", 204
+
+
+def _recording(name):
+    directory = editor.recording_dir(app.config["OUTPUT_DIR"], name)
+    if not directory:
+        abort(404, f"No transcript to edit for {name!r}.")
+    return directory
+
+
+@app.get("/edit")
+@app.get("/edit/<name>")
+def edit_page(name=None):
+    if name:
+        _recording(name)
+    return render_template("editor.html", name=name, recordings=editor.list_recordings(app.config["OUTPUT_DIR"]))
+
+
+@app.get("/api/recordings/<name>/transcript")
+def get_transcript(name):
+    return jsonify(editor.load(_recording(name)))
+
+
+@app.post("/api/recordings/<name>/transcript")
+def save_transcript(name):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400, "Send JSON with segments and names.")
+    try:
+        files = editor.save(_recording(name), data.get("segments"), data.get("names"))
+    except ValueError as e:
+        abort(400, str(e))
+    return jsonify({"saved": files})
+
+
+@app.get("/api/recordings/<name>/audio")
+def recording_audio(name):
+    directory = _recording(name)
+    audio = editor.audio_file(directory)
+    if not audio:
+        abort(404, "No audio kept for this recording.")
+    return send_from_directory(directory, audio)  # supports Range requests, so seeking works
 
 
 def list_outputs(directory):
@@ -347,6 +512,9 @@ def main():
 
     app.config["OUTPUT_DIR"] = os.path.abspath(args.output_dir)
     os.makedirs(app.config["OUTPUT_DIR"], exist_ok=True)
+    restored = load_jobs(app.config["OUTPUT_DIR"])
+    if restored:
+        print(f"Restored {restored} job(s) from {os.path.join(app.config['OUTPUT_DIR'], JOBS_FILE)}")
     ensure_worker()
     print(f"🍃 AudioBaked web UI on http://{args.host}:{args.port}  (outputs: {app.config['OUTPUT_DIR']})")
     app.run(host=args.host, port=args.port, threaded=True)

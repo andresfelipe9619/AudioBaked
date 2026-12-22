@@ -1,5 +1,6 @@
 """webui.py routes, with the transcription pipeline replaced by a fake."""
 import io
+import json
 import os
 import time
 from types import SimpleNamespace
@@ -128,3 +129,101 @@ def test_ask_endpoint(app, tmp_path, monkeypatch):
     assert r.status_code == 200 and data["answer"] is None and data["recordings"] == 1
     assert data["sources"][0]["label"] == "call" and "ten thousand" in data["sources"][0]["text"]
     assert client.post("/api/ask", json={"question": "  "}).status_code == 400
+
+
+def test_live_log_and_persistence(app, tmp_path, monkeypatch):
+    client, _ = app
+    from audiobaked import main as real_main
+
+    def process_file(path, args):
+        webui.get_pipeline().console.print("🎤 Transcribing step one")
+        out = tmp_path / "out" / "clip"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "clip.txt").write_text("SPEAKER_00: hola\n", encoding="utf-8")
+        (out / "clip_segments.json").write_text('[{"start": 0, "end": 1, "text": "hola", "speaker": "SPEAKER_00"}]')
+        return str(out)
+
+    class Console:  # stands in for rich's, which may be stubbed out in this environment
+        def __init__(self, file, **kwargs):
+            self.file = file
+
+        def print(self, *parts, **kwargs):
+            self.file.write(" ".join(map(str, parts)) + "\n")
+
+    monkeypatch.setattr(webui, "Console", Console)
+    pipeline = SimpleNamespace(process_file=process_file, process_url=None, console=real_main.console)
+    monkeypatch.setattr(webui, "_pipeline", pipeline)
+    r = client.post("/api/jobs", data={"files": (io.BytesIO(b"x"), "clip.mp3")}, content_type="multipart/form-data")
+    job = wait_for(client, r.get_json()[0]["id"])
+    assert job["status"] == "done" and job["recording"] == "clip"
+    assert "🎤 Transcribing step one" in job["log"]
+    assert pipeline.console is real_main.console  # restored
+
+    saved = json.loads((tmp_path / "out" / webui.JOBS_FILE).read_text())
+    assert saved[0]["id"] == job["id"] and saved[0]["_dir"].endswith("clip") and "_path" not in saved[0]
+
+    # A restart restores the list; jobs that were still running come back as interrupted.
+    saved.append(dict(saved[0], id="stale", status="running", files=[]))
+    (tmp_path / "out" / webui.JOBS_FILE).write_text(json.dumps(saved))
+    with webui._jobs_lock:
+        webui._jobs.clear()
+    assert webui.load_jobs(str(tmp_path / "out")) == 2
+    jobs = {j["id"]: j for j in client.get("/api/jobs").get_json()}
+    assert jobs[job["id"]]["files"] == ["clip.txt", "clip_segments.json"]
+    assert jobs["stale"]["status"] == "interrupted" and "Add it again" in jobs["stale"]["error"]
+    assert client.get(f"/api/jobs/{job['id']}/files/clip.txt").status_code == 200
+
+    assert client.delete("/api/jobs/stale").status_code == 204
+    assert client.delete("/api/jobs/stale").status_code == 404
+    assert "stale" not in [j["id"] for j in json.loads((tmp_path / "out" / webui.JOBS_FILE).read_text())]
+
+
+def test_remove_only_finished(app):
+    client, _ = app
+    with webui._jobs_lock:
+        webui._jobs["q"] = {"id": "q", "status": "queued", "created_at": 0}
+    assert client.delete("/api/jobs/q").status_code == 400
+
+
+def test_editor_routes(app, tmp_path):
+    client, _ = app
+    d = tmp_path / "out" / "call"
+    d.mkdir(parents=True)
+    (d / "call_segments.json").write_text(json.dumps([
+        {"start": 0, "end": 2, "text": "hola", "speaker": "SPEAKER_00", "words": []},
+        {"start": 2, "end": 4, "text": "chao", "speaker": "SPEAKER_01", "words": []}]))
+    (d / "call_listen.m4a").write_bytes(b"0123456789")
+
+    assert "call" in client.get("/edit").get_data(as_text=True)
+    assert 'const NAME = "call"' in client.get("/edit/call").get_data(as_text=True)
+    assert client.get("/edit/nope").status_code == 404
+    assert client.get("/api/recordings/..%2Fcall/transcript").status_code == 404
+
+    data = client.get("/api/recordings/call/transcript").get_json()
+    assert data["labels"] == ["SPEAKER_00", "SPEAKER_01"] and data["audio"] == "call_listen.m4a"
+    audio = client.get("/api/recordings/call/audio", headers={"Range": "bytes=2-5"})
+    assert audio.status_code == 206 and audio.data == b"2345"
+
+    r = client.post("/api/recordings/call/transcript", json={
+        "segments": [{"text": "hola!", "speaker": "SPEAKER_00"}, {"text": "chao", "speaker": "SPEAKER_01"}],
+        "names": {"SPEAKER_00": "Ana"}})
+    assert r.status_code == 200 and "call.srt" in r.get_json()["saved"]
+    assert (d / "call.txt").read_text(encoding="utf-8") == "Ana: hola!\nSPEAKER_01: chao\n"
+    bad = client.post("/api/recordings/call/transcript", json={"segments": [], "names": {}})
+    assert bad.status_code == 400 and "Reload" in bad.get_json()["error"]
+    assert client.post("/api/recordings/call/transcript", data="x").status_code == 400
+
+
+def test_job_log_with_rich(monkeypatch):
+    rich = pytest.importorskip("rich.console")
+    if not hasattr(rich.Console, "export_text"):
+        pytest.skip("rich is stubbed here")
+    with webui._jobs_lock:
+        webui._jobs["r"] = {"id": "r", "log": []}
+    module = SimpleNamespace(console=rich.Console())
+    with webui.capture_log("r", [module]):
+        module.console.print("[bold]🎤 Transcribing[/bold] with a long line " + "x" * 150)
+        module.console.rule("2/3 call.mp4")
+    log = webui._jobs["r"]["log"]
+    assert log[0].startswith("🎤 Transcribing with a long line xxx") and "[bold]" not in log[0]
+    assert "2/3 call.mp4" in log[-1]
