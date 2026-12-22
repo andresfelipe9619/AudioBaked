@@ -54,7 +54,7 @@ def test_upload_runs_pipeline_and_serves_outputs(app):
     r = client.post("/api/jobs", data={
         "files": (io.BytesIO(b"fake audio"), "clip.mp3"),
         "model": "small", "language": "es", "num_speakers": "2", "speaker_names": "Ana, Luis",
-        "analyze": "1", "burn": "1", "preset": "meeting",
+        "analyze": "1", "burn": "1", "preset": "meeting", "action_items": "1",
     }, content_type="multipart/form-data")
     assert r.status_code == 201
     job = wait_for(client, r.get_json()[0]["id"])
@@ -64,6 +64,7 @@ def test_upload_runs_pipeline_and_serves_outputs(app):
     assert name == "clip.mp3"
     assert (args["model"], args["language"], args["num_speakers"], args["speaker_names"], args["preset"]) == (
         "small", "es", 2, "Ana, Luis", "meeting")
+    assert args["action_items"] is True
     assert args["burn"] is False and args["export_only"] is True  # audio upload: nothing to burn
     assert job["options"]["burn"] is False
 

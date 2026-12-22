@@ -57,6 +57,7 @@ It ships three command-line tools and a web UI:
 ### Analysis
 - **🧠 AI analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini` by default, any model with `--analysis-model`) and saves the answer as `<name>_analysis.md`. What the analysis contains depends on the instructions you pick.
 - **🧾 Prompt presets:** `--preset` picks ready-made instructions: `general` (default), `meeting`, `client-call` (requirements, to-do list, time & budget estimate), `interview`, `podcast`, `lecture`, `reel`. Reports are written in the transcript's language. Use `--prompt-file`, `OPENAI_SYSTEM_PROMPT`, or add your own presets as `.md` files.
+- **☑️ Action items as data:** `--action-items` extracts every commitment (task, owner, due date, priority, notes) into `<name>_actions.json` and `<name>_actions.csv`, ready to import into Notion, Google Sheets, Excel or Trello. Works with or without `--analyze`, and on long transcripts.
 - **🔌 Other providers:** Point `OPENAI_BASE_URL` at any OpenAI-compatible server — a local [Ollama](https://ollama.com) or LM Studio, OpenRouter, Groq… — to analyze with other models, or fully offline.
 - **📚 Long transcripts:** Transcripts longer than one chunk (20,000 characters by default, `--chunk-chars`) are analyzed in parts: the model takes detailed notes on each chunk, then writes one report from all the notes. Those notes are saved as `<name>_analysis_notes.md`.
 - **📄 Analyze existing transcripts:** `--analyze-transcript path/to/file.txt` skips transcription and analyzes a transcript you already have.
@@ -228,6 +229,7 @@ python main.py [FILE_OR_URL ...] [options]
 | `--prompt-file`          | Use the analysis instructions in this file (wins over `--preset`).                                | —          |
 | `--list-presets`         | Show the available presets and exit.                                                              | —          |
 | `--analysis-model`       | Model used for the analysis (`o4-mini`, `gpt-5-mini`, `llama3.1`, …).                             | `o4-mini`  |
+| `--action-items`         | Extract action items to `<name>_actions.json` and `<name>_actions.csv`. Needs `OPENAI_API_KEY`.    | Off        |
 | `--chunk-chars`          | Analyze transcripts longer than this many characters in chunks.                                   | `20000`    |
 | `--urls`                 | Text file with one URL per line (blank lines and `#` comments ignored).                           | —          |
 | `--cookies-from-browser` | Browser session for login-gated sites, e.g. `chrome`, `firefox`, `"chrome:Profile 1"`.            | env / Off  |
@@ -299,6 +301,15 @@ python main.py class.mp4 --analyze --preset lecture              # study notes +
 python main.py --analyze-transcript notes.txt --prompt-file my_prompt.md
 ```
 
+**Action items into a spreadsheet or Notion:**
+
+```bash
+python main.py team_sync.mp4 --speaker-names "Ana,Luis" --action-items      # → team_sync_actions.csv
+python main.py --analyze-transcript notes.txt --action-items
+```
+
+In Notion, use *Import → CSV* to turn `<name>_actions.csv` into a task database.
+
 **Transcribe a reel straight from a URL (media deleted afterwards):**
 
 ```bash
@@ -332,6 +343,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `<name>_subtitled.mp4`     | `--burn`                                        |
 | `<name>_analysis.md`       | `--analyze`                                     |
 | `<name>_analysis_notes.md` | `--analyze` on a transcript longer than one chunk — the per-chunk notes. |
+| `<name>_actions.json` / `.csv` | `--action-items` — task, owner, due, priority, notes. |
 | `source.json`              | The input was a URL.                            |
 
 ---
@@ -354,6 +366,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
+- *Action items* writes the JSON and CSV files; both can be previewed in the page.
 - The preset menu under *AI analysis* picks the kind of report. It starts on `AUDIOBAKED_PRESET`, or on "custom" when `OPENAI_SYSTEM_PROMPT` is set.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
 - The job list lives in memory and is cleared when the server stops; output files stay on disk.
@@ -442,6 +455,7 @@ AudioBaked/
 ├── transcribe_mlx.py     # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
 ├── clean_transcripts.py  # Entity fixes + paragraph reflow for transcripts
 ├── speakers.py           # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
+├── actions.py            # Action items as JSON/CSV (task, owner, due, priority)
 ├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
 ├── tests/                # pytest suite (python -m pytest tests)
 ├── ci/tests.yml          # GitHub Actions workflow for the tests (copy to .github/workflows/)
@@ -466,21 +480,20 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Structured action items:** JSON output with owner and due date, exportable to Notion, Trello or a calendar.
+1. [ ] **Skip finished work:** don't re-transcribe when outputs already exist in `output/`; add `--force` to redo.
+2. [ ] **Vocabulary hints in `main.py`:** `--initial-prompt` / `--initial-prompt-file` like `transcribe_mlx.py`, passed to WhisperX.
+3. [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
 
 ### 🔧 Foundations
-- [ ] **Skip finished work:** don't re-transcribe when outputs already exist in `output/`; add `--force` to redo.
 - [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
 - [ ] **Docker image:** `ffmpeg` + WhisperX preinstalled, one command to run.
 
 ### 🎙️ Transcription quality
-- [ ] **Vocabulary hints in `main.py`:** `--initial-prompt` / `--initial-prompt-file` like `transcribe_mlx.py`, passed to WhisperX.
 - [ ] **Translation:** `--translate en` via Whisper's translate task or AI translation of the `.srt`, for multi-language subtitles.
 - [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
 - [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
 
 ### 🎬 Reels & short video
-- [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
 - [ ] **Subtitle styling:** font, size, colour and position for `--burn`, with a vertical 9:16 preset.
 - [ ] **Highlight clips:** the AI picks the best 30–60 s moments and `ffmpeg` cuts them with burned-in subtitles.
 - [ ] **YouTube chapters:** timestamped chapters ready to paste into a video description.
@@ -512,6 +525,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] A pytest suite (`tests/`) with WhisperX and OpenAI stubbed.
 - [x] CI workflow for the test suite (`ci/tests.yml`, Python 3.9 and 3.12).
 - [x] Per-platform requirements: `mlx-whisper` only installs on Apple Silicon.
+- [x] Structured action items (`--action-items` → JSON + CSV).
 
 </details>
 
