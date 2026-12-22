@@ -100,6 +100,7 @@
         </select>
         <label class="check"><input type="checkbox" name="action_items" value="1" {% if not has_openai %}disabled{% endif %}> Action items (JSON + CSV)</label>
         <label class="check"><input type="checkbox" name="burn" value="1"> Burn subtitles into video</label>
+        <label class="check" title="By default, files that were already processed reuse their transcript"><input type="checkbox" name="force" value="1"> Redo if already done</label>
       </div>
       <div style="flex:0 0 auto"><button class="primary" id="start" type="submit">Bake it</button></div>
     </div>
@@ -187,7 +188,7 @@ const PREVIEWABLE = /\.(txt|md|srt|json|csv)$/i;
 function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(" — "); }
 
 function renderJob(job) {
-  const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.speaker_names, job.options.guess_speaker_names && "guess names", job.options.analyze && `analysis${job.options.preset ? ` (${job.options.preset})` : ""}`, job.options.action_items && "action items", job.options.burn && "burn"].filter(Boolean).join(" · ");
+  const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.speaker_names, job.options.guess_speaker_names && "guess names", job.options.analyze && `analysis${job.options.preset ? ` (${job.options.preset})` : ""}`, job.options.action_items && "action items", job.options.burn && "burn", job.options.force && "redo"].filter(Boolean).join(" · ");
   const head = el("div", { className: "job-head" },
     el("span", { className: "job-src", textContent: job.source, title: job.source }),
     el("span", { className: `chip ${job.status}`, textContent: job.status }));

@@ -31,6 +31,7 @@ It ships three command-line tools and a web UI:
 - **🎙️ Local files:** Any audio/video format `ffmpeg` can read (`.mp4`, `.mov`, `.mkv`, `.mp3`, `.wav`, `.m4a`, …).
 - **🔗 URLs:** Instagram, YouTube, TikTok, X/Twitter, Facebook, Vimeo and anything else yt-dlp supports. Media is downloaded to a temporary folder and **deleted after processing** (keep it with `--keep-media DIR`).
 - **📋 Batches:** Pass several files and/or URLs at once, or a `--urls` list file. A failing item does not stop the batch; a summary of failures is printed at the end.
+- **⏭️ Re-runs are cheap:** Steps whose output already exists are skipped: a file or link that was already transcribed is not transcribed (or downloaded) again, so you can re-run a batch after a failure, or add `--analyze` later and only the analysis runs. `--force` redoes everything.
 - **🍪 Login-gated content:** Reuse your browser session with `--cookies-from-browser chrome` (or a `cookies.txt` via `--cookies`).
 
 ### Web UI (`webui.py`)
@@ -215,6 +216,7 @@ python main.py [FILE_OR_URL ...] [options]
 | `--model`                | Whisper model (`tiny`, `base`, `small`, `medium`, `large`, `large-v2`, `large-v3`, …).            | `medium`   |
 | `--language`             | Spoken language code (`en`, `es`, `pt`, `fr`, …). Skips detection.                                 | auto-detect |
 | `--output-dir`           | Where results go. One subfolder is created per input.                                             | `./output` |
+| `--force`                | Redo every step, even ones whose output already exists (by default they are skipped).             | Off        |
 | `--num-speakers`         | Exact number of speakers, if you know it. Needs `HF_TOKEN`.                                       | auto       |
 | `--min-speakers` / `--max-speakers` | Lower / upper bound on the number of speakers. Needs `HF_TOKEN`.                       | auto       |
 | `--speaker-names`        | `"Ana,Luis"` in order of appearance, or `"SPEAKER_01=Luis,SPEAKER_00=Ana"`.                       | —          |
@@ -364,6 +366,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
+- Re-uploading a file that was already processed reuses its transcript; tick *Redo if already done* to start over.
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
 - *Action items* writes the JSON and CSV files; both can be previewed in the page.
@@ -470,6 +473,7 @@ AudioBaked/
 
 - **GPU acceleration:** With a CUDA GPU and drivers, WhisperX runs much faster. On Apple Silicon, use `transcribe_mlx.py` for GPU speed.
 - **Processing time:** Larger models are slower but more accurate. `--extract-audio` avoids decoding video during transcription.
+- **Changing settings:** finished steps are skipped, so after changing `--model`, `--language`, speaker hints or `--preset`, add `--force` (or delete that output file) to redo the affected step.
 - **Long transcripts:** A chunked analysis makes one request per chunk plus one or more to combine them. Raise `--chunk-chars` for fewer, larger requests (o4-mini accepts far more than the default), or lower it for more detailed notes.
 - **Windows paths:** Wrap paths with spaces in double quotes.
 
@@ -480,9 +484,8 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Skip finished work:** don't re-transcribe when outputs already exist in `output/`; add `--force` to redo.
-2. [ ] **Vocabulary hints in `main.py`:** `--initial-prompt` / `--initial-prompt-file` like `transcribe_mlx.py`, passed to WhisperX.
-3. [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
+1. [ ] **Vocabulary hints in `main.py`:** `--initial-prompt` / `--initial-prompt-file` like `transcribe_mlx.py`, passed to WhisperX.
+2. [ ] **Better subtitles:** split long lines, `.vtt` output, word-level karaoke highlighting.
 
 ### 🔧 Foundations
 - [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
@@ -526,6 +529,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] CI workflow for the test suite (`ci/tests.yml`, Python 3.9 and 3.12).
 - [x] Per-platform requirements: `mlx-whisper` only installs on Apple Silicon.
 - [x] Structured action items (`--action-items` → JSON + CSV).
+- [x] Skip finished work (re-runs reuse transcripts; `--force` to redo).
 
 </details>
 
