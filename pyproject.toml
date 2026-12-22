@@ -20,14 +20,13 @@ dependencies = [
 [project.optional-dependencies]
 # The WhisperX pipeline (main.py transcription). Not needed for analysis, ask or the tests.
 whisperx = [
-    "whisperx @ git+https://github.com/m-bain/whisperx.git",
-    "torch",
-    "torchaudio",
+    # align-torch adds the torchaudio that matches WhisperX's torch pin.
+    "whisperx[align-torch] @ git+https://github.com/m-bain/whisperx.git",
     "pyannote.audio",
 ]
 # Apple Silicon transcription (transcribe_mlx.py). Add [diarize] for transcribe_mlx.py --diarize.
 mlx = ["mlx-whisper; sys_platform == 'darwin' and platform_machine == 'arm64'"]
-diarize = ["pyannote.audio", "torch"]
+diarize = ["pyannote.audio", "torchaudio"]
 dev = ["pytest"]
 
 [project.scripts]
@@ -42,13 +41,14 @@ audiobaked-mlx = "audiobaked.transcribe_mlx:main"
 Homepage = "https://github.com/andresfelipe9619/AudioBaked"
 
 [tool.setuptools]
-packages = ["audiobaked"]
+packages = ["audiobaked", "audiobaked.prompts", "audiobaked.templates"]
 
 [tool.setuptools.dynamic]
 version = { attr = "audiobaked.__version__" }
 
 [tool.setuptools.package-data]
-audiobaked = ["prompts/*.md", "templates/*.html"]
+"audiobaked.prompts" = ["*.md"]
+"audiobaked.templates" = ["*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
