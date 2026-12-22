@@ -124,6 +124,16 @@
     <h2>Jobs</h2>
     <div id="jobs"><p class="empty">Nothing yet. Jobs run one at a time.</p></div>
   </section>
+
+  <section class="panel">
+    <h2>Ask your recordings</h2>
+    <form id="askform" style="display:flex; gap:10px">
+      <input type="text" id="question" maxlength="500" placeholder="What did the client say about the budget?" aria-label="Question">
+      <button class="primary" type="submit" style="flex:0 0 auto">Ask</button>
+    </form>
+    <p class="hint">Searches every transcript in the output folder{% if has_openai %}; the AI answers with sources{% else %} (add <code>OPENAI_API_KEY</code> for answers){% endif %}.</p>
+    <div id="answer"></div>
+  </section>
 </main>
 
 <script>
@@ -247,6 +257,30 @@ async function refresh() {
   }
 }
 refresh();
+$("#askform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = $("#question").value.trim();
+  const box = $("#answer");
+  if (!question) return;
+  box.replaceChildren(el("p", { className: "empty", textContent: "Searching…" }));
+  try {
+    const res = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    const parts = [];
+    if (!data.recordings) parts.push(el("p", { className: "empty", textContent: "No transcripts in the output folder yet." }));
+    else if (!data.sources.length) parts.push(el("p", { className: "empty", textContent: "Nothing in your transcripts matches that." }));
+    if (data.error) parts.push(el("p", { className: "warn", textContent: `The AI failed (${data.error}); showing matches only.` }));
+    if (data.answer) parts.push(el("pre", { textContent: data.answer }));
+    data.sources.forEach((s, i) => {
+      const details = el("details", {}, el("summary", { textContent: `[${i + 1}] ${s.label}${s.title ? " — " + s.title : ""}` }), el("pre", { textContent: s.text }));
+      parts.push(details);
+    });
+    box.replaceChildren(...parts);
+  } catch (err) {
+    box.replaceChildren(el("p", { className: "warn", textContent: err.message }));
+  }
+});
 </script>
 </body>
 </html>

@@ -13,6 +13,7 @@ from openai import OpenAI
 
 import actions as actions_lib
 import analysis as analysis_lib
+import costs as costs_lib
 import reels as reels_lib
 import translate as translate_lib
 import speakers as speakers_lib
@@ -491,9 +492,77 @@ def wants_clips(args):
     return bool(getattr(args, "clips", 0)) and not args.export_only
 
 
+AI_FLAGS = {"analyze": False, "action_items": False, "chapters": False, "clips": 0, "translate": None,
+            "guess_speaker_names": False}
+
+
+def pending_ai_steps(paths, args, video_path=None):
+    """The AI steps this run will actually make requests for (finished ones are skipped)."""
+    steps, langs = [], 0
+    if getattr(args, "guess_speaker_names", False):
+        steps.append("guess_names")
+    if paths:
+        wanted = translate_lib.parse_languages(getattr(args, "translate", None))
+        langs = sum(1 for lang in wanted if not already_done(translated_paths(paths, lang)["srt"], args))
+        if langs:
+            steps.append("translate")
+    checks = [("analysis", args.analyze, "analysis"), ("action_items", getattr(args, "action_items", False), "actions"),
+              ("chapters", getattr(args, "chapters", False), "chapters"), ("clips", wants_clips(args), "clips")]
+    for step, wanted, key in checks:
+        if wanted and not (paths and already_done(paths[key], args)):
+            steps.append(step)
+    return steps, langs
+
+
+def ai_budget(text, steps, langs, args):
+    """Print the cost estimate. Returns False when the AI steps must not run
+    (--estimate, or over --max-cost)."""
+    if not steps or not OPENAI_API_KEY:
+        return True
+    model = getattr(args, "analysis_model", None) or analysis_lib.default_model()
+    est = costs_lib.estimate(text, model, steps, getattr(args, "chunk_chars", None), langs)
+    console.print("💰 [bold]Estimated AI cost[/bold]")
+    for line in costs_lib.describe(est):
+        console.print(f"   [dim]{line}[/dim]")
+    if getattr(args, "estimate", False):
+        console.print("🧮 [yellow]--estimate: no AI requests made.[/yellow]")
+        return False
+    limit = getattr(args, "max_cost", None)
+    if limit is not None:
+        if est["usd"] is None:
+            console.print("⚠️ [yellow]Can't check --max-cost: unknown price for this model "
+                          "(set AUDIOBAKED_PRICE_IN / AUDIOBAKED_PRICE_OUT).[/yellow]")
+        elif est["usd"] > limit:
+            console.print(f"⛔ [bold yellow]Estimated {costs_lib.fmt_usd(est['usd'])} is over --max-cost "
+                          f"{costs_lib.fmt_usd(limit)}: skipping the AI steps.[/bold yellow]")
+            return False
+    return True
+
+
+def report_usage(args):
+    usage = costs_lib.USAGE
+    if usage["requests"]:
+        model = getattr(args, "analysis_model", None) or analysis_lib.default_model()
+        usd = costs_lib.cost(model, usage["input"], usage["output"], reasoning=False)
+        console.print(f"🧾 [dim]AI usage: {usage['requests']} request(s), {usage['input']:,} in / "
+                      f"{usage['output']:,} out tokens ≈ {costs_lib.fmt_usd(usd)}[/dim]")
+    costs_lib.reset()
+
+
 def finish(execution_dir, basename, transcript, args, video_path=None):
     """Everything after transcription: speaker names, burn-in, analysis, action items."""
     paths = output_paths(execution_dir, basename)
+    costs_lib.reset()
+    steps, langs = pending_ai_steps(paths, args, video_path)
+    if not ai_budget(transcript, steps, langs, args):
+        args = argparse.Namespace(**dict(vars(args), **AI_FLAGS))
+    try:
+        return _finish(paths, execution_dir, basename, transcript, args, video_path)
+    finally:
+        report_usage(args)
+
+
+def _finish(paths, execution_dir, basename, transcript, args, video_path):
     named = [p for p in (paths["txt"], paths["srt"], paths["vtt"]) if os.path.isfile(p)]
     transcript = name_speakers(transcript, named, execution_dir, args)
     translate_outputs(paths, execution_dir, args)
@@ -700,6 +769,10 @@ def main():
     parser.add_argument("--analysis-model", default=None,
                         help=f"Model for --analyze (default: {analysis_lib.DEFAULT_MODEL}; "
                              "env: AUDIOBAKED_ANALYSIS_MODEL)")
+    parser.add_argument("--estimate", action="store_true",
+                        help="Show what the AI steps would cost, without making any AI request")
+    parser.add_argument("--max-cost", type=float, metavar="USD",
+                        help="Skip the AI steps for an input when their estimated cost is over this")
     parser.add_argument("--chunk-chars", type=int, default=None,
                         help="Analyze long transcripts in chunks of about this many characters "
                              f"(default: {analysis_lib.DEFAULT_CHUNK_CHARS}; env: AUDIOBAKED_CHUNK_CHARS)")
@@ -765,9 +838,12 @@ def main():
 
         basename = os.path.splitext(os.path.basename(args.analyze_transcript))[0]
         output_dir = os.path.dirname(args.analyze_transcript)
-        analyze_transcript(transcript_text, basename, output_dir, args)
-        if args.action_items:
-            extract_action_items(transcript_text, basename, output_dir, args)
+        steps = ["analysis"] + (["action_items"] if args.action_items else [])
+        if ai_budget(transcript_text, steps, 0, args):
+            analyze_transcript(transcript_text, basename, output_dir, args)
+            if args.action_items:
+                extract_action_items(transcript_text, basename, output_dir, args)
+            report_usage(args)
         return
 
     inputs = collect_inputs(args.file, args.urls)

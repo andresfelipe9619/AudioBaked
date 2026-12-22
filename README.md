@@ -13,7 +13,7 @@ python main.py my_video.mp4 --export-only
 
 You get `output/my_video/my_video.txt`, `.srt` and `.vtt`. Add `--analyze` for an AI report, `--action-items` for a to-do list, `--burn --karaoke` for reel-style captions, or pass a YouTube or Instagram link instead of a file. Prefer clicking? Run `python webui.py`.
 
-It ships a web UI and four command-line tools:
+It ships a web UI and five command-line tools:
 
 | Script                 | What it does                                                                                       |
 |------------------------|----------------------------------------------------------------------------------------------------|
@@ -22,6 +22,7 @@ It ships a web UI and four command-line tools:
 | `transcribe_mlx.py`    | Batch transcription of Spanish (Latin American) audio on Apple Silicon with Whisper large-v3 (mlx). |
 | `clean_transcripts.py` | A conservative post-pass: apply your own entity fixes and reflow transcripts into paragraphs.     |
 | `speakers.py`          | Replace `SPEAKER_00` labels with real names in transcripts you already have.                     |
+| `ask.py`               | Ask questions across all your transcripts ("what did the client say about the budget?").          |
 
 ---
 
@@ -72,6 +73,12 @@ It ships a web UI and four command-line tools:
 - **🔌 Other providers:** Point `OPENAI_BASE_URL` at any OpenAI-compatible server — a local [Ollama](https://ollama.com) or LM Studio, OpenRouter, Groq… — to analyze with other models, or fully offline.
 - **📚 Long transcripts:** Transcripts longer than one chunk (20,000 characters by default, `--chunk-chars`) are analyzed in parts: the model takes detailed notes on each chunk, then writes one report from all the notes. Those notes are saved as `<name>_analysis_notes.md`.
 - **📄 Analyze existing transcripts:** `--analyze-transcript path/to/file.txt` skips transcription and analyzes a transcript you already have.
+- **💰 Cost estimate:** Before any AI request, AudioBaked prints what each AI step will cost (requests, tokens, ≈ USD), and afterwards the real token usage. `--estimate` stops there without calling the AI; `--max-cost 0.50` skips the AI steps when the estimate is higher.
+
+### Ask your recordings (`ask.py`)
+- **🔎 Search everything:** Finds the passages that match a question across every transcript in `output/`, with the recording name, time and speaker names. Runs locally, accent-insensitive.
+- **💬 Answers with sources:** With `OPENAI_API_KEY`, the AI adds search terms (synonyms and translations, so an English question finds a Spanish meeting) and answers citing each passage as `[1]`, `[2]`… so you can check it.
+- Also in the web UI, under *Ask your recordings*.
 
 ### Spanish on Apple Silicon (`transcribe_mlx.py`)
 - **🍎 GPU on Mac:** Runs Whisper large-v3 through [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) on the Apple GPU (WhisperX is CPU-only on macOS).
@@ -193,6 +200,7 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `WHISPER_INITIAL_PROMPT`          | all three             | Default decoder seed prompt (vocabulary hint).                          |
 | `WHISPER_HOTWORDS`                | `main.py`, `webui.py` | Default for `--hotwords`.                                               |
 | `AUDIOBAKED_SUBTITLE_STYLE`       | `main.py`, `webui.py` | Default for `--subtitle-style` (`default`, `vertical`, `boxed`, `minimal`). |
+| `AUDIOBAKED_PRICE_IN` / `AUDIOBAKED_PRICE_OUT` | `main.py` | Price per 1M input / output tokens in USD, for cost estimates. Overrides the built-in OpenAI table; set them for other providers. |
 
 **Analyzing with another provider:** set `OPENAI_BASE_URL` to the server's OpenAI-compatible endpoint, `OPENAI_API_KEY` to its key (any non-empty value for local servers), and pick one of its models:
 
@@ -266,6 +274,8 @@ python main.py [FILE_OR_URL ...] [options]
 | `--analysis-model`       | Model used for the analysis (`o4-mini`, `gpt-5-mini`, `llama3.1`, …).                             | `o4-mini`  |
 | `--action-items`         | Extract action items to `<name>_actions.json` and `<name>_actions.csv`. Needs `OPENAI_API_KEY`.    | Off        |
 | `--chunk-chars`          | Analyze transcripts longer than this many characters in chunks.                                   | `20000`    |
+| `--estimate`             | Print the estimated cost of the AI steps and make no AI request (transcription still runs).       | Off        |
+| `--max-cost`             | Skip an input's AI steps when their estimated cost is over this many USD.                         | —          |
 | `--urls`                 | Text file with one URL per line (blank lines and `#` comments ignored).                           | —          |
 | `--cookies-from-browser` | Browser session for login-gated sites, e.g. `chrome`, `firefox`, `"chrome:Profile 1"`.            | env / Off  |
 | `--cookies`              | Netscape `cookies.txt` file (alternative to `--cookies-from-browser`).                            | —          |
@@ -361,6 +371,15 @@ python main.py reel.mp4 --burn --karaoke --max-line-chars 28
 ```
 
 Already transcribed it without `--karaoke`? Run the same command again: the `.ass` file is made from `<name>_segments.json`, without transcribing again (add `--force` if `_subtitled.mp4` already exists, to re-burn it).
+
+**Check the AI cost first:**
+
+```bash
+python main.py long_workshop.mp4 --analyze --action-items --chapters --estimate   # transcribes, prints the estimate, no AI calls
+python main.py --urls urls.txt --analyze --max-cost 0.25                          # skip the AI for anything pricier
+```
+
+Estimates use about 1 token per 3.6 characters (exact if `tiktoken` is installed) and OpenAI's published prices at the time of writing; reasoning models (`o4-mini`, `gpt-5`, …) are counted with about 3× extra hidden output tokens. Treat them as ballpark figures and check [openai.com/api/pricing](https://openai.com/api/pricing). With `OPENAI_BASE_URL`, prices are unknown unless you set `AUDIOBAKED_PRICE_IN` / `AUDIOBAKED_PRICE_OUT`.
 
 **Styled subtitles:**
 
@@ -471,6 +490,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
 - *Action items* writes the JSON and CSV files; both can be previewed in the page.
+- *Ask your recordings* (below the jobs) searches every transcript in the output folder and, with `OPENAI_API_KEY`, answers with numbered sources you can expand.
 - The preset menu under *AI analysis* picks the kind of report. It starts on `AUDIOBAKED_PRESET`, or on "custom" when `OPENAI_SYSTEM_PROMPT` is set.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
 - The job list lives in memory and is cleared when the server stops; output files stay on disk.
@@ -520,6 +540,26 @@ Not sure who `SPEAKER_00` is? Open the `.txt`: the first label is the first voic
 
 ---
 
+## 🔎 Usage — `ask.py`
+
+```bash
+python ask.py "what did the client say about the budget?"
+python ask.py "¿cuándo es la entrega?" --recording client_call     # one recording only
+python ask.py "pricing" --search-only                              # matching passages, no AI
+```
+
+| Flag               | Description                                                     | Default  |
+|--------------------|-----------------------------------------------------------------|----------|
+| `--output-dir`     | Folder with your AudioBaked outputs.                            | `output` |
+| `--recording`      | Only search this recording (its folder name).                   | all      |
+| `--top`            | How many passages to retrieve and give the AI.                  | `8`      |
+| `--search-only`    | Print the matching passages without calling the AI.             | Off      |
+| `--analysis-model` | Model for the answer.                                           | `o4-mini` |
+
+It reads each `<name>/<name>.txt` (with timestamps and speaker names when `<name>_segments.json` and `speakers.json` are there). Without `OPENAI_API_KEY`, it prints the matching passages. Search is keyword-based: when a search-only query finds nothing, try the words people would have said.
+
+---
+
 ## 🩹 Usage — `clean_transcripts.py`
 
 ```bash
@@ -563,6 +603,8 @@ AudioBaked/
 ├── clean_transcripts.py  # Entity fixes + paragraph reflow for transcripts
 ├── speakers.py           # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
 ├── actions.py            # Action items as JSON/CSV (task, owner, due, priority)
+├── costs.py              # Token/cost estimates, --max-cost, usage report
+├── ask.py                # Ask questions across all transcripts (search + cited answers)
 ├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
 ├── tests/                # pytest suite (python -m pytest tests)
 ├── ci/tests.yml          # GitHub Actions workflow for the tests (copy to .github/workflows/)
@@ -590,18 +632,10 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
-
-### 🔧 Foundations
-- [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
-- [ ] **Docker image:** `ffmpeg` + WhisperX preinstalled, one command to run.
-
-### 🎙️ Transcription quality
-- [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
-- [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
-
-### 🧠 Analysis
-- [ ] **Ask your recordings:** search or ask questions across everything in `output/` ("what did the client say about the budget?").
+1. [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
+2. [ ] **Docker image:** `ffmpeg` + WhisperX preinstalled, one command to run.
+3. [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
+4. [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
 
 ### 🖱️ Web UI & workflow
 - [ ] **Live logs:** stream the pipeline's progress into the job card.
@@ -634,6 +668,8 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Translation (`--translate`, `--burn-language`).
 - [x] YouTube chapters (`--chapters`).
 - [x] Highlight clips (`--clips`, `--clip-vertical`).
+- [x] Cost estimate (`--estimate`, `--max-cost`, usage report).
+- [x] Ask your recordings (`ask.py`, web UI).
 
 </details>
 
