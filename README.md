@@ -36,7 +36,7 @@ It ships a web UI and four command-line tools:
 
 ### Web UI (`webui.py`)
 - **🖱️ Drag and drop:** Drop audio/video files or paste links, pick the options, and press *Bake it*.
-- **🎛️ Same features as the CLI:** model, language, vocabulary, number of speakers, speaker names (given or guessed), AI analysis with a preset, action items, burned-in and karaoke subtitles, and *Redo if already done*.
+- **🎛️ Same features as the CLI:** model, language, vocabulary, number of speakers, speaker names (given or guessed), AI analysis with a preset, action items, burned-in and karaoke subtitles with a style, translation, chapters, highlight clips, and *Redo if already done*.
 - **📊 Job list:** Jobs run one at a time in the background; the page shows queued/running/done/failed with elapsed time and errors.
 - **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file.
 - **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
@@ -57,7 +57,13 @@ It ships a web UI and four command-line tools:
 - **🔥 Burned-in subtitles:** `--burn` renders a `_subtitled.mp4` copy of the video with `ffmpeg`.
 - **💬 Readable subtitles:** Using word timings, long segments are cut into short cues (2 lines of 42 characters by default, at most 7 s, split at pauses), written as `.srt` and `.vtt` (for web players and YouTube). Tune with `--max-line-chars` / `--max-lines`.
 - **🎤 Karaoke captions:** `--karaoke` also writes `<name>.ass`, where each word lights up as it's spoken, the reel style. With `--burn` it's what gets burned in.
+- **🎨 Subtitle styles:** `--subtitle-style default|vertical|boxed|minimal` for burned-in subtitles, plus `--font`, `--font-size`, `--subtitle-color`, `--highlight-color`, `--subtitle-position`. Sizes follow the video, so a style looks the same at 720p, 4K or 1080×1920. `vertical` is made for reels: big uppercase captions, short lines, no speaker labels, raised above the app's buttons.
 - **🧾 Source metadata:** For URL inputs, a `source.json` (URL, title, uploader, upload date, duration, description) is saved next to the transcript.
+
+### Reels, YouTube & translation (need `OPENAI_API_KEY`)
+- **🌍 Translation:** `--translate en` (or `en,pt-BR,fr`) writes `<name>.<lang>.srt`, `.vtt` and `.txt` with the original timings and speaker names. `--burn-language en` burns the translation into the video.
+- **📑 YouTube chapters:** `--chapters` writes `<name>_chapters.txt` (`0:00 Intro`, `2:15 Pricing`, …), ready to paste into a description. Times are checked against the video and follow YouTube's rules (first at 0:00, at least 10 s apart).
+- **✂️ Highlight clips:** `--clips 3` has the AI pick the 3 best self-contained moments (20–60 s by default) and cuts them into `<name>_clips/` with burned-in subtitles, starting and ending on sentence boundaries. `--clip-vertical` crops them to 9:16 for Reels, Shorts and TikTok.
 
 ### Analysis
 - **🧠 AI analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini` by default, any model with `--analysis-model`) and saves the answer as `<name>_analysis.md`. What the analysis contains depends on the instructions you pick.
@@ -159,6 +165,9 @@ AUDIOBAKED_LANGUAGE="es"
 # Chunk size for analyzing long transcripts (same as --chunk-chars)
 AUDIOBAKED_CHUNK_CHARS="20000"
 
+# Default style for burned-in subtitles (same as --subtitle-style)
+# AUDIOBAKED_SUBTITLE_STYLE="vertical"
+
 # Default browser for login-gated URLs (same as --cookies-from-browser)
 AUDIOBAKED_COOKIES_FROM_BROWSER="chrome"
 
@@ -183,6 +192,7 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_CHUNK_CHARS`          | `main.py`, `webui.py` | Chunk size for analyzing long transcripts (default 20000).              |
 | `WHISPER_INITIAL_PROMPT`          | all three             | Default decoder seed prompt (vocabulary hint).                          |
 | `WHISPER_HOTWORDS`                | `main.py`, `webui.py` | Default for `--hotwords`.                                               |
+| `AUDIOBAKED_SUBTITLE_STYLE`       | `main.py`, `webui.py` | Default for `--subtitle-style` (`default`, `vertical`, `boxed`, `minimal`). |
 
 **Analyzing with another provider:** set `OPENAI_BASE_URL` to the server's OpenAI-compatible endpoint, `OPENAI_API_KEY` to its key (any non-empty value for local servers), and pick one of its models:
 
@@ -236,6 +246,17 @@ python main.py [FILE_OR_URL ...] [options]
 | `--karaoke`              | Also write `<name>.ass` with word-by-word highlighting; `--burn` then burns that.                  | Off        |
 | `--max-line-chars`       | Characters per subtitle line (try `32` for vertical 9:16 video).                                  | `42`       |
 | `--max-lines`            | Lines per subtitle cue.                                                                           | `2`        |
+| `--subtitle-style`       | Burn-in look: `default`, `vertical` (reels), `boxed`, `minimal`.                                  | `default`  |
+| `--font` / `--font-size` | Font name (must be installed) and size in pixels at 1080p (scaled to the video).                  | per style  |
+| `--subtitle-color` / `--highlight-color` | Text and karaoke highlight colours, `#RRGGBB`.                                    | per style  |
+| `--subtitle-position`    | `bottom`, `middle` or `top`.                                                                      | per style  |
+| `--speaker-labels` / `--no-speaker-labels` | Show speaker names in burned subtitles.                                         | per style  |
+| `--translate`            | Translate subtitles and transcript: `en`, or several like `en,pt-BR`. Needs `OPENAI_API_KEY`.     | —          |
+| `--burn-language`        | Burn this `--translate` language instead of the original.                                         | —          |
+| `--chapters`             | Write YouTube chapters to `<name>_chapters.txt`. Needs `OPENAI_API_KEY`.                          | Off        |
+| `--clips`                | Cut the N best moments into `<name>_clips/` with burned-in subtitles. Needs a video and `OPENAI_API_KEY`. | `0`  |
+| `--clip-min` / `--clip-max` | Clip length bounds, in seconds.                                                                | `20` / `60` |
+| `--clip-vertical`        | Crop clips to 9:16 (1080×1920) and use the `vertical` style.                                      | Off        |
 | `--export-only`          | Only write the transcript and subtitle files; never render video.                                 | Off        |
 | `--analyze`              | Send the transcript to the AI model and save `<name>_analysis.md`.                                | Off        |
 | `--analyze-transcript`   | Analyze an existing `.txt` transcript instead of transcribing. The report is saved next to it.    | —          |
@@ -341,6 +362,31 @@ python main.py reel.mp4 --burn --karaoke --max-line-chars 28
 
 Already transcribed it without `--karaoke`? Run the same command again: the `.ass` file is made from `<name>_segments.json`, without transcribing again (add `--force` if `_subtitled.mp4` already exists, to re-burn it).
 
+**Styled subtitles:**
+
+```bash
+python main.py talk.mp4 --burn --subtitle-style boxed
+python main.py reel.mp4 --burn --karaoke --subtitle-style vertical --highlight-color "#00E5FF"
+python main.py talk.mp4 --burn --font "Montserrat" --font-size 60 --subtitle-position top --no-speaker-labels
+```
+
+Fonts come from your system (`fc-list` on Linux, Font Book on macOS). If a font isn't installed, ffmpeg quietly uses a similar one.
+
+**Subtitles in other languages:**
+
+```bash
+python main.py entrevista.mp4 --translate en,pt-BR              # entrevista.en.srt, entrevista.pt-BR.srt, ...
+python main.py entrevista.mp4 --translate en --burn --burn-language en
+```
+
+**YouTube chapters and highlight clips from a long video:**
+
+```bash
+python main.py podcast_ep12.mp4 --chapters --clips 5 --clip-vertical --karaoke
+```
+
+This writes `podcast_ep12_chapters.txt`, five 9:16 clips with karaoke captions in `podcast_ep12_clips/`, and `podcast_ep12_clips.json` with each clip's time, title and why it was picked. Not happy with the picks? Delete `_clips.json` (or add `--force`) and run again. The transcript is reused.
+
 **Transcribe a reel straight from a URL (media deleted afterwards):**
 
 ```bash
@@ -353,7 +399,7 @@ python main.py "https://www.instagram.com/reel/XXXXXXXX/" --export-only --cookie
 python main.py --urls urls.txt --export-only --keep-media ./media
 ```
 
-When a URL is processed, only the audio is downloaded unless `--burn` needs the video.
+When a URL is processed, only the audio is downloaded unless `--burn` or `--clips` needs the video.
 
 ### 🔁 Re-runs and `--force`
 
@@ -364,7 +410,10 @@ AudioBaked checks the input's output folder before each step and skips the ones 
 | Transcription | `<name>.txt` and `<name>.srt` | For URLs, the earlier folder is found through its `source.json`, and nothing is downloaded. |
 | Missing subtitle formats | — | A `.vtt` or karaoke `.ass` that an older run didn't make is created from `<name>_segments.json`, keeping speaker names. |
 | Speaker names | never skipped | Names are applied to the saved transcript, so you can add them later. |
-| Burn-in | `<name>_subtitled.mp4` | For a URL, the video is downloaded again only if this is missing. |
+| Translation | `<name>.<lang>.srt` | One check per language. |
+| Burn-in | `<name>_subtitled.mp4` | For a URL, the video is downloaded again only if this is missing. To try another style, add `--force` or delete it. |
+| Chapters | `<name>_chapters.txt` | |
+| Clips | `<name>_clips.json` | For a URL, the video is downloaded again only if this is missing. |
 | Analysis | `<name>_analysis.md` | |
 | Action items | `<name>_actions.json` | |
 
@@ -386,6 +435,10 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `<name>.txt`               | Always — one `SPEAKER: text` line per segment.  |
 | `<name>_segments.json`     | Always — timed segments and words, used to re-make subtitles without re-transcribing. |
 | `<name>.ass`               | `--karaoke` — word-highlighted subtitles.       |
+| `<name>_burn.ass`          | `--burn` — the styled subtitles that were burned in. |
+| `<name>.<lang>.srt` / `.vtt` / `.txt` | `--translate` — one set per language. |
+| `<name>_chapters.txt`      | `--chapters` — YouTube chapters.                |
+| `<name>_clips/` + `<name>_clips.json` | `--clips` — the clip videos, and each clip's time, title and reason. |
 | `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
 | `<name>.mp3`               | `--extract-audio`                               |
 | `<name>_subtitled.mp4`     | `--burn`                                        |
@@ -412,7 +465,8 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
-- *Karaoke subtitles* adds the word-highlighted `.ass` file, and burns it in when *Burn subtitles* is on.
+- *Karaoke subtitles* adds the word-highlighted `.ass` file, and burns it in when *Burn subtitles* is on. The style menu sets how burned subtitles and clips look.
+- *Translate to* takes language codes (`en, pt-BR`); *highlight clips* sets how many clips to cut (tick *9:16* for vertical); *YouTube chapters* writes the chapter list. Clip videos are listed with the other files.
 - Re-uploading a file that was already processed reuses its transcript; tick *Redo if already done* to start over.
 - *Speakers* sets the exact number of speakers (needs `HF_TOKEN`); leave it empty to detect automatically.
 - *Speaker names* takes names in order of appearance (`Ana, Luis`); *Guess names with AI* reads them from the conversation.
@@ -498,7 +552,9 @@ python main.py --analyze-transcript output/meeting/meeting.clean.txt
 ```
 AudioBaked/
 ├── main.py               # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
-├── subtitles.py          # Readable .srt/.vtt cues and karaoke .ass from word timings
+├── subtitles.py          # Readable .srt/.vtt cues, karaoke and styled .ass from word timings
+├── translate.py          # AI translation of timed segments (keeps timings and speakers)
+├── reels.py              # YouTube chapters and highlight clips (AI picks, ffmpeg cuts)
 ├── analysis.py           # Transcript analysis, with chunking for long transcripts
 ├── webui.py              # Local drag-and-drop web UI on top of main.py (Flask)
 ├── templates/index.html  # The web UI page
@@ -534,9 +590,7 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Subtitle styling:** font, size, colour and position for `--burn`, with a vertical 9:16 preset.
-2. [ ] **Translation:** `--translate en` via Whisper's translate task or AI translation of the `.srt`, for multi-language subtitles.
-3. [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
+1. [ ] **Cost estimate:** show tokens and approximate price before sending a transcript to the AI.
 
 ### 🔧 Foundations
 - [ ] **Installable package:** `pyproject.toml` with an `audiobaked` command; share duplicated helpers such as `format_time`.
@@ -545,10 +599,6 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 ### 🎙️ Transcription quality
 - [ ] **Audio cleanup:** optional `ffmpeg` noise reduction and loudness normalization before transcribing.
 - [ ] **Diarization for `transcribe_mlx.py`:** speaker labels on the Apple Silicon path too.
-
-### 🎬 Reels & short video
-- [ ] **Highlight clips:** the AI picks the best 30–60 s moments and `ffmpeg` cuts them with burned-in subtitles.
-- [ ] **YouTube chapters:** timestamped chapters ready to paste into a video description.
 
 ### 🧠 Analysis
 - [ ] **Ask your recordings:** search or ask questions across everything in `output/` ("what did the client say about the budget?").
@@ -580,6 +630,10 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Skip finished work (re-runs reuse transcripts; `--force` to redo).
 - [x] Vocabulary hints in `main.py` and the web UI (`--initial-prompt`, `--hotwords`).
 - [x] Better subtitles: readable cues, `.vtt`, karaoke `.ass` (`--karaoke`).
+- [x] Subtitle styling (`--subtitle-style`, vertical 9:16 preset, font/colour/position).
+- [x] Translation (`--translate`, `--burn-language`).
+- [x] YouTube chapters (`--chapters`).
+- [x] Highlight clips (`--clips`, `--clip-vertical`).
 
 </details>
 

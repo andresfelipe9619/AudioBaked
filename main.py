@@ -13,6 +13,8 @@ from openai import OpenAI
 
 import actions as actions_lib
 import analysis as analysis_lib
+import reels as reels_lib
+import translate as translate_lib
 import speakers as speakers_lib
 import subtitles as subtitles_lib
 from downloader import add_download_args, collect_inputs, downloaded, is_url
@@ -179,6 +181,179 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
 format_time = subtitles_lib.format_srt_time  # kept for older imports
 
 
+def has_video(path):
+    """True if the file has a real video stream (not just cover art)."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+             "stream=codec_type:stream_disposition=attached_pic", "-of", "csv=p=0", path],
+            capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return any(line.startswith("video") and not line.endswith(",1") for line in out.splitlines())
+
+
+def video_size(path):
+    """(width, height) of a video, or (1920, 1080) if ffprobe can't tell."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+             "-of", "csv=p=0:s=x", path], capture_output=True, text=True, check=True).stdout.strip()
+        width, height = (int(x) for x in out.splitlines()[0].split("x")[:2])
+        return width, height
+    except (OSError, subprocess.CalledProcessError, ValueError, IndexError):
+        return 1920, 1080
+
+
+def subtitle_style(args):
+    size = getattr(args, "font_size", None)
+    return subtitles_lib.resolve_style(
+        getattr(args, "subtitle_style", None) or os.getenv("AUDIOBAKED_SUBTITLE_STYLE") or "default",
+        font=getattr(args, "font", None),
+        size=size / 1080 if size else None,
+        color=getattr(args, "subtitle_color", None),
+        highlight=getattr(args, "highlight_color", None),
+        position=getattr(args, "subtitle_position", None),
+        labels=getattr(args, "speaker_labels", None),
+    )
+
+
+def styled_cues(paths, execution_dir, args, style):
+    """Cues for burning, from the saved segments, with speaker names applied."""
+    segments = subtitles_lib.load_segments(paths["segments"])
+    cues = subtitles_lib.build_cues(segments, getattr(args, "max_line_chars", None) or style["max_chars"],
+                                    getattr(args, "max_lines", None) or subtitles_lib.DEFAULT_MAX_LINES)
+    names_path = os.path.join(execution_dir, "speakers.json")
+    if os.path.isfile(names_path):
+        cues = subtitles_lib.rename_speakers(cues, speakers_lib.load_names_file(names_path))
+    return cues
+
+
+def burn_styled(video_path, paths, execution_dir, args):
+    """Burn subtitles in the chosen style. Falls back to the plain .srt/.ass for older runs."""
+    lang = getattr(args, "burn_language", None)
+    if lang:  # burn a translation made with --translate
+        paths = dict(paths, segments=translated_paths(paths, lang)["segments"])
+        if not os.path.isfile(paths["segments"]):
+            raise FileNotFoundError(f"No {lang} translation to burn: add --translate {lang}")
+    if not os.path.isfile(paths["segments"]):
+        karaoke = getattr(args, "karaoke", False) and os.path.isfile(paths["ass"])
+        return burn_subtitles(video_path, paths["ass"] if karaoke else paths["srt"], execution_dir)
+    style = subtitle_style(args)
+    ass = subtitles_lib.to_ass(styled_cues(paths, execution_dir, args, style), style, video_size(video_path),
+                               karaoke=bool(getattr(args, "karaoke", False)), labels=style["labels"])
+    with open(paths["burn_ass"], "w", encoding="utf-8") as f:
+        f.write(ass)
+    return burn_subtitles(video_path, paths["burn_ass"], execution_dir)
+
+
+def translated_paths(paths, lang):
+    base = paths["txt"][:-len(".txt")] + "." + lang
+    return {"txt": base + ".txt", "srt": base + ".srt", "vtt": base + ".vtt", "segments": base + "_segments.json"}
+
+
+def speaker_mapping(execution_dir):
+    path = os.path.join(execution_dir, "speakers.json")
+    return speakers_lib.load_names_file(path) if os.path.isfile(path) else {}
+
+
+def needs_segments(paths, what):
+    if os.path.isfile(paths["segments"]):
+        return True
+    console.print(f"⚠️ [yellow]{what} needs timings from a transcription made with this version "
+                  f"({os.path.basename(paths['segments'])}); re-run with --force.[/yellow]")
+    return False
+
+
+def translate_outputs(paths, execution_dir, args):
+    """--translate en,fr: <name>.<lang>.txt/.srt/.vtt with the original timings."""
+    langs = translate_lib.parse_languages(getattr(args, "translate", None))
+    if not langs or not needs_segments(paths, "Translation"):
+        return
+    if not OPENAI_API_KEY:
+        console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping translation.[/bold yellow]")
+        return
+    segments = subtitles_lib.load_segments(paths["segments"])
+    mapping = speaker_mapping(execution_dir)
+    model = getattr(args, "analysis_model", None) or analysis_lib.default_model()
+    for lang in langs:
+        out = translated_paths(paths, lang)
+        if already_done(out["srt"], args):
+            skipped(out["srt"])
+            continue
+        console.print(f"🌍 [bold cyan]Translating to {lang} ({model})...[/bold cyan]")
+        translated = translate_lib.translate_segments(
+            segments, lang, get_client(), model, log=lambda msg: console.print(f"   [dim]{msg}[/dim]"))
+        for seg in translated:
+            seg["speaker"] = mapping.get(seg["speaker"], seg["speaker"])
+        subtitles_lib.save_segments(translated, out["segments"])
+        with open(out["txt"], "w", encoding="utf-8") as f:
+            f.write("".join(f"{s['speaker'] or 'SPEAKER_UNKNOWN'}: {s['text']}\n" for s in translated if s["text"]))
+        write_subtitles(translated, out["txt"][:-len(".txt")],
+                        dict(subtitle_options(args), karaoke=False))
+        console.print(f"✅ [green]{lang}:[/green] {out['txt']}, {out['srt']}, {out['vtt']}")
+
+
+def write_chapters(paths, execution_dir, args):
+    if not needs_segments(paths, "Chapters"):
+        return None
+    if not OPENAI_API_KEY:
+        console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping chapters.[/bold yellow]")
+        return None
+    model = getattr(args, "analysis_model", None) or analysis_lib.default_model()
+    console.print(f"📑 [bold cyan]Writing YouTube chapters ({model})...[/bold cyan]")
+    chapters = reels_lib.make_chapters(
+        subtitles_lib.load_segments(paths["segments"]), get_client(), model, getattr(args, "chunk_chars", None),
+        speaker_mapping(execution_dir), log=lambda msg: console.print(f"   [dim]{msg}[/dim]"))
+    text = reels_lib.chapters_text(chapters)
+    with open(paths["chapters"], "w", encoding="utf-8") as f:
+        f.write(text)
+    console.print(text.rstrip())
+    if len(chapters) < 3:
+        console.print("   [dim]YouTube shows chapters only when there are at least 3.[/dim]")
+    console.print(f"💾 [bold green]Chapters saved to:[/bold green] {paths['chapters']}")
+    return chapters
+
+
+def make_clips(video_path, paths, execution_dir, args):
+    if not needs_segments(paths, "Clips"):
+        return None
+    if not video_path or not has_video(video_path):
+        console.print("⚠️ [yellow]Clips need a video input. Skipping clips.[/yellow]")
+        return None
+    if not OPENAI_API_KEY:
+        console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping clips.[/bold yellow]")
+        return None
+    model = getattr(args, "analysis_model", None) or analysis_lib.default_model()
+    count, low, high = args.clips, getattr(args, "clip_min", 20), getattr(args, "clip_max", 60)
+    console.print(f"✂️ [bold cyan]Picking the {count} best moment(s) for clips ({model})...[/bold cyan]")
+    segments = subtitles_lib.load_segments(paths["segments"])
+    mapping = speaker_mapping(execution_dir)
+    clips = reels_lib.pick_clips(segments, get_client(), model, count, low, high,
+                                 getattr(args, "chunk_chars", None), mapping,
+                                 log=lambda msg: console.print(f"   [dim]{msg}[/dim]"))
+    if not clips:
+        console.print("⚠️ [yellow]The model suggested no usable clips.[/yellow]")
+        return []
+    vertical = getattr(args, "clip_vertical", False)
+    if vertical and not getattr(args, "subtitle_style", None) and not os.getenv("AUDIOBAKED_SUBTITLE_STYLE"):
+        args = argparse.Namespace(**dict(vars(args), subtitle_style="vertical"))
+    style = subtitle_style(args)
+    cues = styled_cues(paths, execution_dir, args, style)
+    os.makedirs(paths["clips_dir"], exist_ok=True)
+    size = video_size(video_path)
+    for i, clip in enumerate(clips, 1):
+        name = f"clip_{i:02}_{reels_lib.slug(clip['title'])}.mp4"
+        clip["file"] = os.path.join(os.path.basename(paths["clips_dir"]), name)
+        console.print(f"   🎬 {reels_lib.fmt_ts(clip['start'])}–{reels_lib.fmt_ts(clip['end'])} {clip['title']}")
+        reels_lib.cut_clip(video_path, clip, cues, style, os.path.join(paths["clips_dir"], name), size,
+                           vertical=vertical, karaoke=bool(getattr(args, "karaoke", False)), labels=style["labels"])
+    with open(paths["clips"], "w", encoding="utf-8") as f:
+        json.dump({"clips": clips}, f, ensure_ascii=False, indent=2)
+    console.print(f"💾 [bold green]{len(clips)} clip(s) saved to:[/bold green] {paths['clips_dir']}")
+    return clips
+
+
 def burn_subtitles(video_path, srt_path, output_dir=None):
     basename = os.path.splitext(os.path.basename(video_path))[0]
     output_file = f"{basename}_subtitled.mp4"
@@ -293,6 +468,10 @@ def output_paths(execution_dir, basename):
         "vtt": path(".vtt"),
         "ass": path(".ass"),
         "segments": path("_segments.json"),
+        "burn_ass": path("_burn.ass"),
+        "chapters": path("_chapters.txt"),
+        "clips": path("_clips.json"),
+        "clips_dir": path("_clips"),
         "video": path("_subtitled.mp4"),
         "analysis": path("_analysis.md"),
         "actions": path("_actions.json"),
@@ -308,11 +487,16 @@ def wants_burn(args):
     return bool(args.burn) and not args.export_only and not args.extract_audio
 
 
+def wants_clips(args):
+    return bool(getattr(args, "clips", 0)) and not args.export_only
+
+
 def finish(execution_dir, basename, transcript, args, video_path=None):
     """Everything after transcription: speaker names, burn-in, analysis, action items."""
     paths = output_paths(execution_dir, basename)
     named = [p for p in (paths["txt"], paths["srt"], paths["vtt"]) if os.path.isfile(p)]
     transcript = name_speakers(transcript, named, execution_dir, args)
+    translate_outputs(paths, execution_dir, args)
 
     if args.export_only:
         console.print("🗃️ [yellow]Export-only mode enabled. Skipping video rendering.[/yellow]")
@@ -320,8 +504,20 @@ def finish(execution_dir, basename, transcript, args, video_path=None):
         if already_done(paths["video"], args):
             skipped(paths["video"])
         elif video_path:
-            karaoke = getattr(args, "karaoke", False) and os.path.isfile(paths["ass"])
-            burn_subtitles(video_path, paths["ass"] if karaoke else paths["srt"], execution_dir)
+            burn_styled(video_path, paths, execution_dir, args)
+
+    if getattr(args, "chapters", False):
+        if already_done(paths["chapters"], args):
+            skipped(paths["chapters"])
+        else:
+            write_chapters(paths, execution_dir, args)
+    if getattr(args, "clips", 0):
+        if args.export_only:
+            console.print("🗃️ [yellow]Export-only mode: skipping clips.[/yellow]")
+        elif already_done(paths["clips"], args):
+            skipped(paths["clips"])
+        else:
+            make_clips(video_path, paths, execution_dir, args)
 
     if args.analyze:
         if already_done(paths["analysis"], args):
@@ -405,14 +601,15 @@ def process_url(url, args):
     if previous:
         basename = os.path.basename(previous)
         paths = output_paths(previous, basename)
-        burn_pending = wants_burn(args) and not os.path.isfile(paths["video"])
+        burn_pending = (wants_burn(args) and not os.path.isfile(paths["video"])) or (
+            wants_clips(args) and not os.path.isfile(paths["clips"]))
         if os.path.isfile(paths["txt"]) and os.path.isfile(paths["srt"]) and not burn_pending:
             console.print(f"⏭️  [dim]Already transcribed:[/dim] {url} → {previous} [dim](no download needed)[/dim]")
             fill_missing_subtitles(paths, previous, args)
             return finish(previous, basename, read_transcript(paths["txt"]), args)
 
-    # Burning subtitles needs the video; everything else only needs the audio.
-    audio_only = not (args.burn and not args.export_only)
+    # Burning subtitles and cutting clips need the video; everything else only needs the audio.
+    audio_only = not ((args.burn and not args.export_only) or wants_clips(args))
     with downloaded(
         url,
         audio_only=audio_only,
@@ -456,6 +653,29 @@ def main():
                       help=f"Lines per subtitle (default {subtitles_lib.DEFAULT_MAX_LINES})")
     subs.add_argument("--karaoke", action="store_true",
                       help="Also write <name>.ass with word-by-word highlighting; --burn then uses it")
+    style = parser.add_argument_group("Subtitle style (for --burn)")
+    style.add_argument("--subtitle-style", choices=list(subtitles_lib.STYLES),
+                       help="Preset: default, vertical (9:16 reels: big, uppercase, no labels), boxed, minimal "
+                            "(env: AUDIOBAKED_SUBTITLE_STYLE)")
+    style.add_argument("--font", help="Font name, e.g. 'Montserrat' (must be installed)")
+    style.add_argument("--font-size", type=int, metavar="PX", help="Font size in pixels at 1080p (scaled to the video)")
+    style.add_argument("--subtitle-color", metavar="#RRGGBB", help="Text colour")
+    style.add_argument("--highlight-color", metavar="#RRGGBB", help="Karaoke highlight colour")
+    style.add_argument("--subtitle-position", choices=list(subtitles_lib.POSITIONS), help="Where the text sits")
+    style.add_argument("--speaker-labels", action=argparse.BooleanOptionalAction, default=None,
+                       help="Show speaker names in burned subtitles (default: per style)")
+    style.add_argument("--burn-language", metavar="LANG",
+                       help="Burn a translation made with --translate instead of the original subtitles")
+    reels = parser.add_argument_group("Translation, chapters and clips (need OPENAI_API_KEY)")
+    reels.add_argument("--translate", metavar="LANGS",
+                       help="Translate subtitles and transcript, e.g. 'en' or 'en,pt-BR' -> <name>.<lang>.srt/.vtt/.txt")
+    reels.add_argument("--chapters", action="store_true", help="Write YouTube chapters to <name>_chapters.txt")
+    reels.add_argument("--clips", type=int, default=0, metavar="N",
+                       help="Cut the N best moments into <name>_clips/ with burned-in subtitles")
+    reels.add_argument("--clip-min", type=int, default=20, metavar="SEC", help="Shortest clip (default 20)")
+    reels.add_argument("--clip-max", type=int, default=60, metavar="SEC", help="Longest clip (default 60)")
+    reels.add_argument("--clip-vertical", action="store_true",
+                       help="Crop clips to 9:16 (1080x1920) for Reels/Shorts/TikTok; uses the vertical style")
     vocab = parser.add_argument_group("Vocabulary hints (names, jargon, spelling)")
     vocab.add_argument("--initial-prompt", metavar="TEXT",
                        help="Text that primes Whisper with your names and terms (env: WHISPER_INITIAL_PROMPT)")
@@ -506,6 +726,22 @@ def main():
         parser.error("--max-line-chars must be between 10 and 200")
     if args.max_lines is not None and not 1 <= args.max_lines <= 5:
         parser.error("--max-lines must be between 1 and 5")
+    try:
+        langs = translate_lib.parse_languages(args.translate)
+    except ValueError as e:
+        parser.error(str(e))
+    if args.burn_language and args.burn_language not in langs:
+        parser.error("--burn-language must be one of the --translate languages")
+    if not 0 <= args.clips <= 20:
+        parser.error("--clips must be between 0 and 20")
+    if not 5 <= args.clip_min <= args.clip_max <= 600:
+        parser.error("--clip-min/--clip-max: need 5 <= min <= max <= 600 seconds")
+    if args.font_size is not None and not 8 <= args.font_size <= 300:
+        parser.error("--font-size must be between 8 and 300")
+    try:
+        subtitle_style(args)
+    except ValueError as e:
+        parser.error(str(e))
     try:
         vocabulary_options(args)
     except OSError as e:

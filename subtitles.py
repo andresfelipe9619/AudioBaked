@@ -91,23 +91,40 @@ def build_cues(segments, max_chars=DEFAULT_MAX_CHARS, max_lines=DEFAULT_MAX_LINE
             continue
         speaker = segment.get("speaker") or "SPEAKER_UNKNOWN"
         words = _timed_words(segment)
-        if not words:  # no word timings: one cue for the whole segment
-            cues.append({"start": float(segment["start"]), "end": float(segment["end"]),
-                         "speaker": speaker, "lines": wrap(text, max_chars), "words": []})
-            continue
-        group = []
+        estimated = not words
+        if estimated:  # no word timings (e.g. translated text): spread the segment's time by length
+            words = _estimated_words(text, float(segment["start"]), float(segment["end"]))
+        # Estimated timings say nothing about pauses or pace: split those by length only.
+        too_long, gap = (float("inf"), float("inf")) if estimated else (max_duration, pause)
+        group, first = [], len(cues)
         for word in words:
             if group:
                 candidate = " ".join(w["word"] for w in group + [word])
                 if (len(candidate) > limit or len(wrap(candidate, max_chars)) > max_lines
-                        or word["end"] - group[0]["start"] > max_duration
-                        or word["start"] - group[-1]["end"] >= pause):
+                        or word["end"] - group[0]["start"] > too_long
+                        or word["start"] - group[-1]["end"] >= gap):
                     cues.append(_cue(group, speaker, max_chars))
                     group = []
             group.append(word)
         if group:
             cues.append(_cue(group, speaker, max_chars))
+        if estimated:  # don't pretend to know word timings (no karaoke on these)
+            for cue in cues[first:]:
+                cue["words"] = []
+            cues[-1]["end"] = max(cues[-1]["end"], float(segment["end"]))
     return cues
+
+
+def _estimated_words(text, start, end):
+    tokens = text.split()
+    total = sum(len(t) + 1 for t in tokens)
+    span = max(end - start, 0.01)
+    out, at = [], start
+    for t in tokens:
+        dur = span * (len(t) + 1) / total
+        out.append({"word": t, "start": at, "end": at + dur})
+        at += dur
+    return out
 
 
 def _cue(words, speaker, max_chars):
@@ -139,20 +156,78 @@ def to_vtt(cues, speakers=True):
     return "\n".join(blocks)
 
 
-ASS_HEADER = """[Script Info]
+# Burn-in styles. Sizes and margins are fractions of the video height (or width
+# for side margins), so a style looks the same at 720p, 4K or 1080x1920.
+STYLES = {
+    "default": {"font": "Arial", "size": 0.055, "color": "#FFFFFF", "highlight": "#FFE500",
+                "outline": 0.004, "bold": True, "box": False, "position": "bottom", "margin": 0.065,
+                "labels": True, "max_chars": DEFAULT_MAX_CHARS, "uppercase": False},
+    "vertical": {"font": "Arial", "size": 0.046, "color": "#FFFFFF", "highlight": "#FFE500",
+                 "outline": 0.0035, "bold": True, "box": False, "position": "bottom", "margin": 0.22,
+                 "labels": False, "max_chars": 16, "uppercase": True},
+    "boxed": {"font": "Arial", "size": 0.05, "color": "#FFFFFF", "highlight": "#FFE500",
+              "outline": 0.008, "bold": False, "box": True, "position": "bottom", "margin": 0.06,
+              "labels": True, "max_chars": DEFAULT_MAX_CHARS, "uppercase": False},
+    "minimal": {"font": "Arial", "size": 0.045, "color": "#FFFFFF", "highlight": "#7CD9FF",
+                "outline": 0.002, "bold": False, "box": False, "position": "bottom", "margin": 0.05,
+                "labels": False, "max_chars": DEFAULT_MAX_CHARS, "uppercase": False},
+}
+POSITIONS = {"bottom": 2, "middle": 5, "top": 8}
+
+
+def ass_color(value, alpha=0):
+    """'#RRGGBB' (or 'RRGGBB') -> ASS '&HAABBGGRR'."""
+    value = str(value).strip().lstrip("#")
+    if len(value) != 6 or any(c not in "0123456789abcdefABCDEF" for c in value):
+        raise ValueError(f"Not a colour: {value!r} (use #RRGGBB, e.g. #FFE500)")
+    r, g, b = value[0:2], value[2:4], value[4:6]
+    return f"&H{alpha:02X}{b}{g}{r}".upper()
+
+
+def resolve_style(name="default", **overrides):
+    """A style preset with non-None overrides applied (font, size, color, highlight, position, ...)."""
+    if name not in STYLES:
+        raise ValueError(f"Unknown subtitle style {name!r}. Choose from: {', '.join(STYLES)}")
+    style = dict(STYLES[name])
+    style.update({k: v for k, v in overrides.items() if v is not None})
+    if style["position"] not in POSITIONS:
+        raise ValueError(f"Unknown position {style['position']!r}. Choose from: {', '.join(POSITIONS)}")
+    ass_color(style["color"])
+    ass_color(style["highlight"])
+    return style
+
+
+def ass_header(style=None, size=(1920, 1080)):
+    style = style or STYLES["default"]
+    width, height = size
+    font_px = max(8, round(style["size"] * height))
+    outline = max(1, round(style["outline"] * height))
+    side = round(0.05 * width)
+    primary = ass_color(style["color"])
+    karaoke_fill = ass_color(style["highlight"])
+    if style["box"]:  # BorderStyle 3: an opaque box behind the text, coloured by OutlineColour
+        border, outline_colour, back = 3, "&H60000000", "&H60000000"
+    else:
+        border, outline_colour, back = 1, "&H00000000", "&H64000000"
+    # Karaoke: SecondaryColour before a word is spoken, PrimaryColour after.
+    return f"""[Script Info]
 ScriptType: v4.00+
 WrapStyle: 0
 ScaledBorderAndShadow: yes
-PlayResX: 1920
-PlayResY: 1080
+PlayResX: {width}
+PlayResY: {height}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,64,&H0000E5FF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,4,1,2,80,80,70,1
+Style: Default,{style["font"]},{font_px},{primary},{primary},{outline_colour},{back},{-1 if style["bold"] else 0},0,0,0,100,100,0,0,{border},{outline},1,{POSITIONS[style["position"]]},{side},{side},{round(style["margin"] * height)},1
+Style: Karaoke,{style["font"]},{font_px},{karaoke_fill},{primary},{outline_colour},{back},{-1 if style["bold"] else 0},0,0,0,100,100,0,0,{border},{outline},1,{POSITIONS[style["position"]]},{side},{side},{round(style["margin"] * height)},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+
+
+ASS_HEADER = ass_header()
 
 
 def _ass_text(text):
@@ -160,12 +235,19 @@ def _ass_text(text):
     return text.replace("\\", "/").replace("{", "(").replace("}", ")")
 
 
-def to_ass(cues):
-    """Karaoke subtitles: each word turns yellow as it is spoken (no speaker labels)."""
+def to_ass(cues, style=None, size=(1920, 1080), karaoke=True, labels=False, offset=0.0):
+    """ASS subtitles. karaoke: each word fills in as it is spoken. labels: start each cue
+    with its speaker. offset: seconds subtracted from every time (for cut clips)."""
+    style = style or STYLES["default"]
+    upper = (lambda t: t.upper()) if style.get("uppercase") else (lambda t: t)
     events = []
     for cue in cues:
-        if cue["words"]:
-            parts, at = [], cue["start"]
+        start, end = cue["start"] - offset, cue["end"] - offset
+        if end <= 0:
+            continue
+        prefix = _ass_text(f"{cue['speaker']}: ") if labels and cue.get("speaker") else ""
+        if karaoke and cue["words"]:
+            parts, at = [prefix] if prefix else [], cue["start"]
             line_breaks = set()
             count = 0
             for line in cue["lines"][:-1]:
@@ -178,14 +260,21 @@ def to_ass(cues):
                 nxt = cue["words"][i + 1]["start"] if i + 1 < len(cue["words"]) else cue["end"]
                 dur = max(1, round((max(nxt, word["end"]) - at) * 100))
                 sep = "\\N" if i + 1 in line_breaks else " "
-                parts.append(f"{{\\kf{dur}}}{_ass_text(word['word'])}{sep}")
+                parts.append(f"{{\\kf{dur}}}{_ass_text(upper(word['word']))}{sep}")
                 at = max(nxt, word["end"])
-            text = "".join(parts).rstrip()
+            text, name = "".join(parts).rstrip(), "Karaoke"
         else:
-            text = "\\N".join(_ass_text(line) for line in cue["lines"])
-        events.append(f"Dialogue: 0,{format_ass_time(cue['start'])},{format_ass_time(cue['end'])},"
-                      f"Default,,0,0,0,,{text}")
-    return ASS_HEADER + "\n".join(events) + "\n"
+            text, name = prefix + "\\N".join(_ass_text(upper(line)) for line in cue["lines"]), "Default"
+        events.append(f"Dialogue: 0,{format_ass_time(max(0, start))},{format_ass_time(end)},"
+                      f"{name},,0,0,0,,{text}")
+    return ass_header(style, size) + "\n".join(events) + "\n"
+
+
+def rename_speakers(cues, mapping):
+    """Cues with SPEAKER_NN replaced by names from a speakers.json mapping."""
+    if not mapping:
+        return cues
+    return [dict(c, speaker=mapping.get(c["speaker"], c["speaker"])) for c in cues]
 
 
 def save_segments(segments, path):
