@@ -28,6 +28,8 @@ from flask import Flask, abort, jsonify, render_template, request, send_from_dir
 from werkzeug.utils import secure_filename
 
 import analysis
+import subtitles
+import translate
 import speakers
 
 load_dotenv()  # before the first page load, so the page sees OPENAI_API_KEY etc.
@@ -79,6 +81,11 @@ def build_args(options, output_dir):
         force=options.get("force", False),
         initial_prompt=options.get("initial_prompt"),
         karaoke=options.get("karaoke", False),
+        subtitle_style=options.get("subtitle_style"),
+        translate=options.get("translate"),
+        chapters=options.get("chapters", False),
+        clips=options.get("clips", 0),
+        clip_vertical=options.get("clip_vertical", False),
         guess_speaker_names=options.get("guess_speaker_names", False),
         output_dir=output_dir,
         extract_audio=False,
@@ -107,11 +114,7 @@ def run_job(job_id):
                 with _jobs_lock:
                     _jobs[job_id]["options"]["burn"] = False
             execution_dir = pipeline.process_file(job["_path"], args)
-        files = sorted(
-            name for name in os.listdir(execution_dir)
-            if os.path.isfile(os.path.join(execution_dir, name))
-        )
-        _set(job_id, status="done", _dir=execution_dir, files=files)
+        _set(job_id, status="done", _dir=execution_dir, files=list_outputs(execution_dir))
     except Exception as e:  # report the failure in the UI, keep the worker alive
         traceback.print_exc()
         _set(job_id, status="failed", error=str(e) or e.__class__.__name__)
@@ -177,8 +180,23 @@ def _parse_options(form):
     preset = (form.get("preset") or "").strip() or None
     if preset and preset not in analysis.list_presets():
         abort(400, f"Unknown preset: {preset}")
+    subtitle_style = (form.get("subtitle_style") or "").strip() or None
+    if subtitle_style and subtitle_style not in subtitles.STYLES:
+        abort(400, f"Unknown subtitle style: {subtitle_style}")
+    try:
+        langs = translate.parse_languages((form.get("translate") or "")[:100])
+    except ValueError as e:
+        abort(400, str(e))
+    clips = (form.get("clips") or "").strip()
+    if clips and not (clips.isdigit() and 0 <= int(clips) <= 10):
+        abort(400, f"Clips must be a number from 0 to 10, not {clips!r}")
     truthy = ("1", "true", "on", "yes")
     return {
+        "subtitle_style": subtitle_style,
+        "translate": ",".join(langs) or None,
+        "chapters": form.get("chapters", "").lower() in truthy,
+        "clips": int(clips) if clips else 0,
+        "clip_vertical": form.get("clip_vertical", "").lower() in truthy,
         "preset": preset,
         "speaker_names": speaker_names or None,
         "guess_speaker_names": form.get("guess_speaker_names", "").lower() in truthy,
@@ -203,6 +221,7 @@ def index():
         has_openai=bool(os.getenv("OPENAI_API_KEY")),
         analysis_model=analysis.default_model(),
         presets=analysis.list_presets(),
+        styles=list(subtitles.STYLES),
         default_preset=None if os.getenv("OPENAI_SYSTEM_PROMPT") else (os.getenv("AUDIOBAKED_PRESET") or analysis.DEFAULT_PRESET),
         has_hf=bool(os.getenv("HF_TOKEN")),
     )
@@ -250,6 +269,18 @@ def _get_job(job_id):
 @app.get("/api/jobs/<job_id>")
 def get_job(job_id):
     return jsonify(_public(_get_job(job_id)))
+
+
+def list_outputs(directory):
+    """Output files, plus those one folder down (e.g. <name>_clips/clip_01.mp4), as relative paths."""
+    files = []
+    for name in sorted(os.listdir(directory)):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path):
+            files.append(name)
+        elif os.path.isdir(path):
+            files += [f"{name}/{sub}" for sub in sorted(os.listdir(path)) if os.path.isfile(os.path.join(path, sub))]
+    return files
 
 
 def _job_file(job_id, name):

@@ -21,6 +21,8 @@ def app(tmp_path, monkeypatch):
         out.mkdir(parents=True, exist_ok=True)
         (out / "clip.txt").write_text("SPEAKER_00: <b>hola</b>\n", encoding="utf-8")
         (out / "clip.srt").write_text("1\n", encoding="utf-8")
+        (out / "clip_clips").mkdir(exist_ok=True)
+        (out / "clip_clips" / "clip_01_hook.mp4").write_bytes(b"video")
         return str(out)
 
     def process_url(url, args):
@@ -54,17 +56,20 @@ def test_upload_runs_pipeline_and_serves_outputs(app):
     r = client.post("/api/jobs", data={
         "files": (io.BytesIO(b"fake audio"), "clip.mp3"),
         "model": "small", "language": "es", "num_speakers": "2", "speaker_names": "Ana, Luis",
-        "analyze": "1", "burn": "1", "preset": "meeting", "action_items": "1", "karaoke": "1",
+        "analyze": "1", "burn": "1", "preset": "meeting", "action_items": "1", "karaoke": "1", "subtitle_style": "vertical", "translate": "en, pt-BR",
+        "chapters": "1", "clips": "2", "clip_vertical": "1",
     }, content_type="multipart/form-data")
     assert r.status_code == 201
     job = wait_for(client, r.get_json()[0]["id"])
-    assert job["status"] == "done" and job["files"] == ["clip.srt", "clip.txt"]
+    assert job["status"] == "done" and job["files"] == ["clip.srt", "clip.txt", "clip_clips/clip_01_hook.mp4"]
 
     _, name, args = seen[0]
     assert name == "clip.mp3"
     assert (args["model"], args["language"], args["num_speakers"], args["speaker_names"], args["preset"]) == (
         "small", "es", 2, "Ana, Luis", "meeting")
     assert args["action_items"] is True and args["karaoke"] is True
+    assert (args["subtitle_style"], args["translate"], args["chapters"], args["clips"], args["clip_vertical"]) == (
+        "vertical", "en,pt-BR", True, 2, True)
     assert args["burn"] is False and args["export_only"] is True  # audio upload: nothing to burn
     assert job["options"]["burn"] is False
 
@@ -72,6 +77,8 @@ def test_upload_runs_pipeline_and_serves_outputs(app):
     assert preview["text"] == "SPEAKER_00: <b>hola</b>\n"
     download = client.get(f"/api/jobs/{job['id']}/files/clip.srt?download=1")
     assert download.status_code == 200 and "attachment" in download.headers["Content-Disposition"]
+    clip = client.get(f"/api/jobs/{job['id']}/files/clip_clips%2Fclip_01_hook.mp4")
+    assert clip.status_code == 200 and clip.data == b"video"
 
 
 def test_failed_url_reports_error(app):
@@ -91,6 +98,9 @@ def test_failed_url_reports_error(app):
     ({"urls": "https://a.b", "num_speakers": "40"}, "Speakers must be"),
     ({"urls": "https://a.b", "speaker_names": "SPEAKER_00=Ana,Luis"}, "SPEAKER_NN=Name"),
     ({"urls": "https://a.b", "preset": "../secret"}, "Unknown preset"),
+    ({"urls": "https://a.b", "subtitle_style": "neon"}, "Unknown subtitle style"),
+    ({"urls": "https://a.b", "translate": "english"}, "Not a language code"),
+    ({"urls": "https://a.b", "clips": "99"}, "Clips must be"),
 ])
 def test_bad_input_is_rejected(app, form, message):
     client, _ = app
