@@ -5,6 +5,7 @@ git+https://github.com/m-bain/whisperx.git
 torch
 torchaudio
 pyannote.audio
-mlx-whisper
 yt-dlp
 flask
+# Only for transcribe_mlx.py, and only installable on Apple Silicon Macs:
+mlx-whisper; sys_platform == "darwin" and platform_machine == "arm64"

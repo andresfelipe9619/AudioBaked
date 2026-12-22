@@ -34,7 +34,7 @@ load_dotenv()  # before the first page load, so the page sees OPENAI_API_KEY etc
 
 MODELS = ["tiny", "base", "small", "medium", "large-v2", "large-v3"]
 AUDIO_SUFFIXES = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma")
-PREVIEW_SUFFIXES = (".txt", ".md", ".srt", ".json")
+PREVIEW_SUFFIXES = (".txt", ".md", ".srt", ".json", ".csv")
 PREVIEW_MAX_CHARS = 200_000
 
 app = Flask(__name__)
@@ -75,6 +75,7 @@ def build_args(options, output_dir):
         num_speakers=options.get("num_speakers"),
         speaker_names=options.get("speaker_names"),
         preset=options.get("preset"),
+        action_items=options.get("action_items", False),
         guess_speaker_names=options.get("guess_speaker_names", False),
         output_dir=output_dir,
         extract_audio=False,
@@ -178,6 +179,7 @@ def _parse_options(form):
         "preset": preset,
         "speaker_names": speaker_names or None,
         "guess_speaker_names": form.get("guess_speaker_names", "").lower() in truthy,
+        "action_items": form.get("action_items", "").lower() in truthy,
         "model": model,
         "language": language or None,
         "num_speakers": int(num_speakers) if num_speakers else None,

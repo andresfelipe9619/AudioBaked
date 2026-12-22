@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from openai import OpenAI
 
+import actions as actions_lib
 import analysis as analysis_lib
 import speakers as speakers_lib
 from downloader import add_download_args, collect_inputs, downloaded, is_url
@@ -205,6 +206,26 @@ def analyze_transcript(text, basename, output_dir, options=None):
         console.print(f"🗒️ [green]Chunk notes saved to:[/green] {notes_path}")
 
 
+def extract_action_items(text, basename, output_dir, options=None):
+    """Write <name>_actions.json and <name>_actions.csv. Returns the items, or None if skipped."""
+    if not OPENAI_API_KEY:
+        console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping action items.[/bold yellow]")
+        return None
+    model = getattr(options, "analysis_model", None) or analysis_lib.default_model()
+    console.print(f"✅ [bold cyan]Extracting action items ({model})...[/bold cyan]")
+    items = actions_lib.extract(
+        text, get_client(), model, getattr(options, "chunk_chars", None),
+        log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
+    )
+    json_path = actions_lib.write_json(items, os.path.join(output_dir, f"{basename}_actions.json"))
+    csv_path = actions_lib.write_csv(items, os.path.join(output_dir, f"{basename}_actions.csv"))
+    for item in items:
+        extra = " · ".join(x for x in (item["owner"], item["due"]) if x)
+        console.print(f"   ☐ {item['task']}" + (f" [dim]({extra})[/dim]" if extra else ""))
+    console.print(f"💾 [bold green]{len(items)} action item(s) saved to:[/bold green] {json_path} and {csv_path}")
+    return items
+
+
 def save_source_metadata(meta, output_dir):
     path = os.path.join(output_dir, "source.json")
     with open(path, "w", encoding="utf-8") as f:
@@ -252,6 +273,8 @@ def process_file(input_path, args, source_video=None):
 
     if args.analyze:
         analyze_transcript(transcript, basename, execution_dir, args)
+    if getattr(args, "action_items", False):
+        extract_action_items(transcript, basename, execution_dir, args)
 
     return execution_dir
 
@@ -288,6 +311,8 @@ def main():
     parser.add_argument("--burn", action="store_true", help="Burn subtitles into the video")
     parser.add_argument("--export-only", action="store_true", help="Only export the transcript (.srt and .txt)")
     parser.add_argument("--analyze", action="store_true", help="Send transcript to OpenAI for analysis")
+    parser.add_argument("--action-items", action="store_true",
+                        help="Extract action items (task, owner, due date) to <name>_actions.json and .csv")
     parser.add_argument("--model", default="medium", help="Whisper model size (tiny, base, small, medium, large)")
     parser.add_argument("--language", default=os.getenv("AUDIOBAKED_LANGUAGE"),
                         help="Spoken language code, e.g. en, es, pt (default: auto-detect; env: AUDIOBAKED_LANGUAGE)")
@@ -352,6 +377,8 @@ def main():
         basename = os.path.splitext(os.path.basename(args.analyze_transcript))[0]
         output_dir = os.path.dirname(args.analyze_transcript)
         analyze_transcript(transcript_text, basename, output_dir, args)
+        if args.action_items:
+            extract_action_items(transcript_text, basename, output_dir, args)
         return
 
     inputs = collect_inputs(args.file, args.urls)
