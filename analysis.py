@@ -12,6 +12,7 @@ This module has no third-party imports: pass in any client with an OpenAI-style
 import os
 import re
 
+DEFAULT_MODEL = "o4-mini"
 DEFAULT_CHUNK_CHARS = 20_000
 MIN_CHUNK_CHARS = 1_000
 MAX_MERGE_ROUNDS = 5
@@ -34,6 +35,16 @@ MERGE_PROMPT = """You are merging notes taken on consecutive parts of one transc
 Combine them into one set of Markdown notes in chronological order. Remove
 repetition but keep every distinct fact, decision, action item (with owner),
 name, number and open question. Do not write a final report."""
+
+
+def default_model():
+    return os.getenv("AUDIOBAKED_ANALYSIS_MODEL") or DEFAULT_MODEL
+
+
+def instructions_role():
+    """OpenAI's own API takes instructions as "developer"; other OpenAI-compatible
+    servers (Ollama, LM Studio, OpenRouter...) expect the classic "system" role."""
+    return "system" if os.getenv("OPENAI_BASE_URL") else "developer"
 
 
 def default_chunk_chars():
@@ -85,7 +96,7 @@ def _chat(client, model, instructions, content):
     response = client.chat.completions.create(
         model=model,
         messages=[
-            {"role": "developer", "content": instructions},
+            {"role": instructions_role(), "content": instructions},
             {"role": "user", "content": content},
         ],
     )
@@ -115,8 +126,9 @@ def _merge_until_fits(client, model, notes, max_chars, log):
     return notes
 
 
-def analyze(text, client, model, system_prompt, chunk_chars=None, log=print):
+def analyze(text, client, model=None, system_prompt="", chunk_chars=None, log=print):
     """Analyze a transcript. Returns (analysis, notes), notes is None if not chunked."""
+    model = model or default_model()
     chunk_chars = chunk_chars or default_chunk_chars()
     text = text.strip()
     if not text:
