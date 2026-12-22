@@ -22,10 +22,11 @@ FILTERS = {
 
 
 def clean_command(src, dest, level="light"):
-    if level not in FILTERS:
+    """level None: plain conversion to 16 kHz mono WAV, no filters."""
+    if level is not None and level not in FILTERS:
         raise ValueError(f"Unknown cleanup level {level!r}. Choose from: {', '.join(FILTERS)}")
-    return ["ffmpeg", "-y", "-i", src, "-vn", "-af", FILTERS[level],
-            "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", dest]
+    filters = ["-af", FILTERS[level]] if level else []
+    return ["ffmpeg", "-y", "-i", src, "-vn", *filters, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", dest]
 
 
 @contextlib.contextmanager

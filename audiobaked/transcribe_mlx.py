@@ -67,9 +67,23 @@ def build_decode_kwargs(initial_prompt, language="es"):
 
 
 from audiobaked.subtitles import format_srt_time as format_time  # noqa: E402  (shared helper)
+from audiobaked import audio, diarize, subtitles  # noqa: E402
 
 
-def transcribe(path, output_dir, decode_kwargs):
+def diarized(path, segments, hints):
+    """Segments with speaker labels from pyannote (needs HF_TOKEN)."""
+    token = os.getenv("HF_TOKEN")
+    if not token:
+        raise RuntimeError("--diarize needs HF_TOKEN (see the README's diarization setup)")
+    console.print(f"🗣️ [cyan]Finding speakers (pyannote, {diarize.best_device()})...[/cyan]")
+    pipeline = diarize.load_pipeline(token)
+    with audio.cleaned(path, level=None) as wav:  # pyannote reads WAV reliably, video files less so
+        turns = diarize.speaker_turns(pipeline, wav, **hints)
+    return diarize.assign_speakers(segments, turns)
+
+
+def transcribe(path, output_dir, decode_kwargs, speakers=None):
+    """speakers: None to skip diarization, or a dict of hints (num_speakers, min_speakers, max_speakers)."""
     basename = os.path.splitext(os.path.basename(path))[0]
     exec_dir = os.path.join(output_dir, basename)
     os.makedirs(exec_dir, exist_ok=True)
@@ -81,11 +95,18 @@ def transcribe(path, output_dir, decode_kwargs):
         path, path_or_hf_repo=MODEL, verbose=False, **decode_kwargs
     )
 
+    segments = [s for s in result["segments"] if s["text"].strip()]
+    if speakers is not None:
+        segments = diarized(path, segments, speakers)
+    subtitles.save_segments(segments, os.path.join(exec_dir, f"{basename}_segments.json"))
+
     txt_path = os.path.join(exec_dir, f"{basename}.txt")
     srt_path = os.path.join(exec_dir, f"{basename}.srt")
     with open(txt_path, "w", encoding="utf-8") as txt, open(srt_path, "w", encoding="utf-8") as srt:
-        for i, seg in enumerate(result["segments"], 1):
+        for i, seg in enumerate(segments, 1):
             text = seg["text"].strip()
+            if seg.get("speaker"):
+                text = f"{seg['speaker']}: {text}"
             txt.write(text + "\n")
             srt.write(f"{i}\n{format_time(seg['start'])} --> {format_time(seg['end'])}\n{text}\n\n")
 
@@ -102,10 +123,16 @@ def transcribe_url(url, args, decode_kwargs):
         cookies_file=args.cookies,
         keep_dir=args.keep_media,
     ) as (media_path, meta):
-        txt_path = transcribe(media_path, args.output_dir, decode_kwargs)
+        txt_path = transcribe(media_path, args.output_dir, decode_kwargs, speaker_hints(args))
     with open(os.path.join(os.path.dirname(txt_path), "source.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return txt_path
+
+
+def speaker_hints(args):
+    if not getattr(args, "diarize", False):
+        return None
+    return {k: getattr(args, k) for k in ("num_speakers", "min_speakers", "max_speakers") if getattr(args, k, None)}
 
 
 def main():
@@ -116,6 +143,11 @@ def main():
                         help="spoken language code, e.g. es, en, pt (default: es)")
     parser.add_argument("--initial-prompt", help="decoder seed prompt with domain vocabulary")
     parser.add_argument("--initial-prompt-file", help="file to read the seed prompt from")
+    parser.add_argument("--diarize", action="store_true",
+                        help="label speakers (SPEAKER_00: ...) with pyannote; needs HF_TOKEN and pyannote.audio")
+    parser.add_argument("--num-speakers", type=int, metavar="N", help="exact number of speakers (with --diarize)")
+    parser.add_argument("--min-speakers", type=int, metavar="N", help="at least N speakers (with --diarize)")
+    parser.add_argument("--max-speakers", type=int, metavar="N", help="at most N speakers (with --diarize)")
     add_download_args(parser)
     args = parser.parse_args()
 
@@ -124,6 +156,10 @@ def main():
         parser.error("provide at least one file or URL, or --urls")
 
     decode_kwargs = build_decode_kwargs(resolve_initial_prompt(args), args.language)
+    if args.diarize and not os.getenv("HF_TOKEN"):
+        parser.error("--diarize needs HF_TOKEN in your environment or .env")
+    if (args.num_speakers or args.min_speakers or args.max_speakers) and not args.diarize:
+        parser.error("speaker counts need --diarize")
 
     for item in inputs:
         if is_url(item):
@@ -135,7 +171,10 @@ def main():
         if not os.path.isfile(item):
             console.print(f"❌ [red]not found:[/red] {item}")
             continue
-        transcribe(item, args.output_dir, decode_kwargs)
+        try:
+            transcribe(item, args.output_dir, decode_kwargs, speaker_hints(args))
+        except Exception as e:  # keep going with the rest of the batch
+            console.print(f"❌ [red]failed:[/red] {item}\n   {e}")
 
 
 if __name__ == "__main__":
