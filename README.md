@@ -53,6 +53,7 @@ It ships three command-line tools and a web UI:
 
 ### Analysis
 - **🧠 GPT analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini`) and saves the answer as `<name>_analysis.md`. What the analysis contains is driven by your system prompt (`OPENAI_SYSTEM_PROMPT`) — e.g. summaries, action items, a to-do list, time and budget estimates.
+- **📚 Long transcripts:** Transcripts longer than one chunk (20,000 characters by default, `--chunk-chars`) are analyzed in parts: the model takes detailed notes on each chunk, then writes one report from all the notes. Those notes are saved as `<name>_analysis_notes.md`.
 - **📄 Analyze existing transcripts:** `--analyze-transcript path/to/file.txt` skips transcription and analyzes a transcript you already have.
 
 ### Spanish on Apple Silicon (`transcribe_mlx.py`)
@@ -130,6 +131,9 @@ HF_TOKEN="hf_..."
 # Default spoken language for main.py (same as --language; empty = auto-detect)
 AUDIOBAKED_LANGUAGE="es"
 
+# Chunk size for analyzing long transcripts (same as --chunk-chars)
+AUDIOBAKED_CHUNK_CHARS="20000"
+
 # Default browser for login-gated URLs (same as --cookies-from-browser)
 AUDIOBAKED_COOKIES_FROM_BROWSER="chrome"
 
@@ -145,6 +149,7 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_LANGUAGE`             | `main.py`             | Default for `--language`. Unset = auto-detect.                          |
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
+| `AUDIOBAKED_CHUNK_CHARS`          | `main.py`, `webui.py` | Chunk size for analyzing long transcripts (default 20000).              |
 | `WHISPER_INITIAL_PROMPT`          | `transcribe_mlx.py`   | Default decoder seed prompt.                                            |
 
 **Diarization setup:** create a token at [hf.co/settings/tokens](https://hf.co/settings/tokens) and accept the user conditions for [pyannote/segmentation-3.0](https://hf.co/pyannote/segmentation-3.0) and [pyannote/speaker-diarization-3.1](https://hf.co/pyannote/speaker-diarization-3.1).
@@ -176,6 +181,7 @@ python main.py [FILE_OR_URL ...] [options]
 | `--export-only`          | Only write the transcript files (`.srt`, `.txt`); never render video.                             | Off        |
 | `--analyze`              | Send the transcript to OpenAI and save `<name>_analysis.md`.                                      | Off        |
 | `--analyze-transcript`   | Analyze an existing `.txt` transcript instead of transcribing. The report is saved next to it.    | —          |
+| `--chunk-chars`          | Analyze transcripts longer than this many characters in chunks.                                   | `20000`    |
 | `--urls`                 | Text file with one URL per line (blank lines and `#` comments ignored).                           | —          |
 | `--cookies-from-browser` | Browser session for login-gated sites, e.g. `chrome`, `firefox`, `"chrome:Profile 1"`.            | env / Off  |
 | `--cookies`              | Netscape `cookies.txt` file (alternative to `--cookies-from-browser`).                            | —          |
@@ -256,6 +262,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `<name>.mp3`               | `--extract-audio`                               |
 | `<name>_subtitled.mp4`     | `--burn`                                        |
 | `<name>_analysis.md`       | `--analyze`                                     |
+| `<name>_analysis_notes.md` | `--analyze` on a transcript longer than one chunk — the per-chunk notes. |
 | `source.json`              | The input was a URL.                            |
 
 ---
@@ -341,11 +348,13 @@ python main.py --analyze-transcript output/meeting/meeting.clean.txt
 ```
 AudioBaked/
 ├── main.py               # Main CLI: WhisperX transcription, diarization, burn-in, GPT analysis
+├── analysis.py           # Transcript analysis, with chunking for long transcripts
 ├── webui.py              # Local drag-and-drop web UI on top of main.py (Flask)
 ├── templates/index.html  # The web UI page
 ├── transcribe_mlx.py     # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
 ├── clean_transcripts.py  # Entity fixes + paragraph reflow for transcripts
 ├── downloader.py         # URL downloads via yt-dlp (temp + auto-delete, browser cookies)
+├── tests/                # pytest suite (python -m pytest tests)
 ├── requirements.txt      # Python dependencies
 └── README.md             # You are here
 ```
@@ -356,7 +365,7 @@ AudioBaked/
 
 - **GPU acceleration:** With a CUDA GPU and drivers, WhisperX runs much faster. On Apple Silicon, use `transcribe_mlx.py` for GPU speed.
 - **Processing time:** Larger models are slower but more accurate. `--extract-audio` avoids decoding video during transcription.
-- **Long transcripts:** `--analyze` currently sends only the first 8,000 characters of the transcript to the model.
+- **Long transcripts:** A chunked analysis makes one request per chunk plus one or more to combine them. Raise `--chunk-chars` for fewer, larger requests (o4-mini accepts far more than the default), or lower it for more detailed notes.
 - **Windows paths:** Wrap paths with spaces in double quotes.
 
 ---
@@ -366,11 +375,10 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Chunked analysis:** split long transcripts, analyze each chunk, then merge into one report (today only the first 8,000 characters are analyzed).
-2. [ ] **Configurable analysis model:** `--analysis-model` and env vars instead of the hard-coded `o4-mini` and OpenAI organization ID; optionally other AI providers.
-3. [ ] **Speaker names:** map `SPEAKER_00` → a real name with `--speakers "Ana,Luis"` or a `speakers.json`, or let the AI infer names from the conversation.
-4. [ ] **Speaker count hints:** `--min-speakers` / `--max-speakers` (supported by WhisperX), a big win for two-person interviews.
-5. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
+1. [ ] **Configurable analysis model:** `--analysis-model` and env vars instead of the hard-coded `o4-mini` and OpenAI organization ID; optionally other AI providers.
+2. [ ] **Speaker names:** map `SPEAKER_00` → a real name with `--speakers "Ana,Luis"` or a `speakers.json`, or let the AI infer names from the conversation.
+3. [ ] **Speaker count hints:** `--min-speakers` / `--max-speakers` (supported by WhisperX), a big win for two-person interviews.
+4. [ ] **Prompt presets:** `--preset meeting|interview|podcast|lecture|reel` with prompts in a `prompts/` folder; `OPENAI_SYSTEM_PROMPT` stays as an override.
 
 ### 🔧 Foundations
 - [ ] **Per-platform requirements:** move `mlx-whisper` to `requirements-mlx.txt` (or a platform marker) so `pip install` works on Linux and Windows.
@@ -411,6 +419,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Make speaker diarization optional.
 - [x] Add a command-line flag to specify the transcription language (`--language`).
 - [x] Develop a simple web UI for drag-and-drop transcription (`webui.py`).
+- [x] Chunked analysis of long transcripts (`--chunk-chars`).
 
 </details>
 

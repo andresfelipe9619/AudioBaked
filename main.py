@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from openai import OpenAI
 
+import analysis as analysis_lib
 from downloader import add_download_args, collect_inputs, downloaded, is_url
 
 load_dotenv()
@@ -22,6 +23,7 @@ console = Console()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 SYSTEM_PROMPT = os.getenv("OPENAI_SYSTEM_PROMPT", "You are a helpful assistant. Analyze the following transcript.")
 HF_TOKEN = os.getenv("HF_TOKEN")
+ANALYSIS_MODEL = "o4-mini"
 
 _client = None
 
@@ -140,22 +142,21 @@ def burn_subtitles(video_path, srt_path, output_dir=None):
     return output_path
 
 
-def analyze_transcript(text, basename, output_dir):
+def analyze_transcript(text, basename, output_dir, chunk_chars=None):
     if not OPENAI_API_KEY:
         console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping analysis.[/bold yellow]")
         return
 
     console.print("🤖 [bold cyan]Sending transcript to OpenAI for analysis...[/bold cyan]")
 
-    response = get_client().chat.completions.create(
-        model="o4-mini",
-        messages=[
-            {"role": "developer", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"Analyze this transcript:\n\n{text[:8000]}"}
-        ]
+    analysis, notes = analysis_lib.analyze(
+        text,
+        client=get_client(),
+        model=ANALYSIS_MODEL,
+        system_prompt=SYSTEM_PROMPT,
+        chunk_chars=chunk_chars,
+        log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
     )
-
-    analysis = response.choices[0].message.content
 
     console.print("🧠 [bold magenta]Analysis Result:[/bold magenta]")
     console.print(f"[dim]{'-' * 40}[/dim]")
@@ -168,6 +169,12 @@ def analyze_transcript(text, basename, output_dir):
         f.write(analysis)
 
     console.print(f"💾 [bold green]Analysis saved to:[/bold green] {report_path}")
+
+    if notes:  # long transcript: keep the per-chunk notes the report was built from
+        notes_path = os.path.join(output_dir, f"{basename}_analysis_notes.md")
+        with open(notes_path, "w", encoding="utf-8") as f:
+            f.write(notes)
+        console.print(f"🗒️ [green]Chunk notes saved to:[/green] {notes_path}")
 
 
 def save_source_metadata(meta, output_dir):
@@ -194,7 +201,7 @@ def process_file(input_path, args, source_video=None):
         burn_subtitles(source_video or input_path, srt_path, execution_dir)
 
     if args.analyze:
-        analyze_transcript(transcript, basename, execution_dir)
+        analyze_transcript(transcript, basename, execution_dir, getattr(args, "chunk_chars", None))
 
     return execution_dir
 
@@ -236,6 +243,9 @@ def main():
                         help="Spoken language code, e.g. en, es, pt (default: auto-detect; env: AUDIOBAKED_LANGUAGE)")
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
     parser.add_argument("--analyze-transcript", help="Path to an existing transcript (.txt) file to analyze directly")
+    parser.add_argument("--chunk-chars", type=int, default=None,
+                        help="Analyze long transcripts in chunks of about this many characters "
+                             f"(default: {analysis_lib.DEFAULT_CHUNK_CHARS}; env: AUDIOBAKED_CHUNK_CHARS)")
     add_download_args(parser)
 
     args = parser.parse_args()
@@ -250,7 +260,7 @@ def main():
 
         basename = os.path.splitext(os.path.basename(args.analyze_transcript))[0]
         output_dir = os.path.dirname(args.analyze_transcript)
-        analyze_transcript(transcript_text, basename, output_dir)
+        analyze_transcript(transcript_text, basename, output_dir, args.chunk_chars)
         return
 
     inputs = collect_inputs(args.file, args.urls)
