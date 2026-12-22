@@ -97,3 +97,37 @@ def test_cli(tmp_path, monkeypatch, capsys):
         with pytest.raises(SystemExit):
             main.main()
         assert message in capsys.readouterr().err
+
+
+def test_output_name_and_link(tmp_path):
+    root = tmp_path / "Zoom"
+    rec = root / "2024-05-02 Standup" / "zoom_0.mp4"
+    touch(str(rec), b"video")
+    assert watch.output_name(str(root / "top.mp4"), str(root)) is None
+    assert watch.output_name(str(rec), str(root)) == "2024-05-02 Standup_zoom_0"
+    with watch.named(str(rec), "2024-05-02 Standup_zoom_0") as path:
+        assert os.path.basename(path) == "2024-05-02 Standup_zoom_0.mp4"
+        assert open(path, "rb").read() == b"video"
+        tmp = os.path.dirname(path)
+    assert not os.path.exists(tmp) and rec.exists()
+    with watch.named(str(rec), None) as path:
+        assert path == str(rec)
+
+
+def test_cli_recursive_names_outputs_after_folders(tmp_path, monkeypatch):
+    root = tmp_path / "Zoom"
+    touch(str(root / "Mon" / "zoom_0.mp4"))
+    touch(str(root / "Tue" / "zoom_0.mp4"))
+    seen = []
+    monkeypatch.setattr(main, "process_file", lambda path, args: seen.append(os.path.basename(path)))
+
+    class OnePoll(watch.Watcher):
+        def run(self, interval):
+            self.poll()
+            self.poll()
+
+    monkeypatch.setattr(main.watch_lib, "Watcher", OnePoll)
+    monkeypatch.setattr("sys.argv", ["audiobaked", "--watch", str(root), "--watch-recursive", "--watch-existing",
+                                     "--export-only", "--output-dir", str(tmp_path / "out")])
+    main.main()
+    assert seen == ["Mon_zoom_0.mp4", "Tue_zoom_0.mp4"]

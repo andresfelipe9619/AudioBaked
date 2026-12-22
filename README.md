@@ -35,12 +35,15 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **🔗 URLs:** Instagram, YouTube, TikTok, X/Twitter, Facebook, Vimeo and anything else yt-dlp supports. Media is downloaded to a temporary folder and **deleted after processing** (keep it with `--keep-media DIR`).
 - **📋 Batches:** Pass several files and/or URLs at once, or a `--urls` list file. A failing item does not stop the batch; a summary of failures is printed at the end.
 - **⏭️ Re-runs are cheap:** Steps whose output already exists are skipped: a file or link that was already transcribed is not transcribed (or downloaded) again, so you can re-run a batch after a failure, or add `--analyze` later and only the analysis runs. `--force` redoes everything.
+- **👀 Watch a folder:** `--watch ~/Zoom` keeps running and processes each new recording once it has finished being written, with whatever other options you pass.
 - **🍪 Login-gated content:** Reuse your browser session with `--cookies-from-browser chrome` (or a `cookies.txt` via `--cookies`).
 
 ### Web UI (`webui.py`)
 - **🖱️ Drag and drop:** Drop audio/video files or paste links, pick the options, and press *Bake it*.
 - **🎛️ Same features as the CLI:** model, language, vocabulary, number of speakers, speaker names (given or guessed), AI analysis with a preset, action items, burned-in and karaoke subtitles with a style, translation, chapters, highlight clips, and *Redo if already done*.
-- **📊 Job list:** Jobs run one at a time in the background; the page shows queued/running/done/failed with elapsed time and errors.
+- **📊 Job list:** Jobs run one at a time in the background; the page shows queued/running/done/failed with elapsed time and errors. The list is saved, so it survives a restart.
+- **📜 Live logs:** A running job shows its progress messages as they happen; finished jobs keep them under *Log*.
+- **✏️ Transcript editor:** Fix words, move a line to the right speaker, delete noise and name the speakers while listening to the audio. Saving rewrites the `.txt`, `.srt` and `.vtt`.
 - **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file.
 - **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
 
@@ -233,6 +236,7 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_LANGUAGE`             | `main.py`             | Default for `--language`. Unset = auto-detect.                          |
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
+| `AUDIOBAKED_LISTEN_COPY`          | `webui.py`            | `0` = don't keep a `<name>_listen.m4a` for the editor's player (default: keep it). |
 | `AUDIOBAKED_CHUNK_CHARS`          | `main.py`, `webui.py` | Chunk size for analyzing long transcripts (default 20000).              |
 | `WHISPER_INITIAL_PROMPT`          | all three             | Default decoder seed prompt (vocabulary hint).                          |
 | `WHISPER_HOTWORDS`                | `main.py`, `webui.py` | Default for `--hotwords`.                                               |
@@ -289,6 +293,11 @@ python main.py [FILE_OR_URL ...] [options]
 | `--extract-audio`        | Extract the audio to `.mp3` first, and transcribe that.                                           | Off        |
 | `--clean-audio [LEVEL]`  | Reduce noise and normalize loudness before transcribing: `light` (the default when given) or `strong`. | Off   |
 | `--keep-clean-audio`     | Also save the cleaned audio as `<name>_clean.wav`, to hear what was transcribed.                  | Off        |
+| `--listen-copy`          | Save a small `<name>_listen.m4a` (about 0.35 MB a minute) so the web UI's editor can play it. The web UI does this by default. | Off |
+| `--watch DIR`            | Keep running and process every new recording that appears in `DIR`, with the other options. Takes no files. | —  |
+| `--watch-interval`       | Seconds between checks for new files.                                                             | `10`       |
+| `--watch-recursive`      | Also watch the folders inside `DIR`.                                                              | Off        |
+| `--watch-existing`       | On the first run on `DIR`, also process the files already in it (by default they are only noted). | Off        |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
 | `--karaoke`              | Also write `<name>.ass` with word-by-word highlighting; `--burn` then burns that.                  | Off        |
 | `--max-line-chars`       | Characters per subtitle line (try `32` for vertical 9:16 video).                                  | `42`       |
@@ -459,6 +468,14 @@ python main.py --urls urls.txt --export-only --keep-media ./media
 
 When a URL is processed, only the audio is downloaded unless `--burn` or `--clips` needs the video.
 
+**Process every new Zoom or OBS recording automatically:**
+
+```bash
+python main.py --watch ~/Documents/Zoom --watch-recursive --language es --analyze --action-items --preset meeting
+```
+
+It checks every 10 seconds and starts on a file once its size has stopped changing, so recordings still being written are left alone. Stop it with Ctrl+C. What was processed is kept in `<output-dir>/.audiobaked-watch.json`, so a restart picks up where it left off. The first time, files already in the folder are only noted (add `--watch-existing` to process them too). A file that fails is not retried until it changes. With `--watch-recursive`, files in subfolders are named after their folder too (`2024-05-02 Standup/zoom_0.mp4` → `output/2024-05-02 Standup_zoom_0/`), so recordings that share a file name, as Zoom's often do, don't overwrite each other.
+
 ### 🔁 Re-runs and `--force`
 
 AudioBaked checks the input's output folder before each step and skips the ones already done:
@@ -500,6 +517,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
 | `<name>.mp3`               | `--extract-audio`                               |
 | `<name>_clean.wav`         | `--clean-audio --keep-clean-audio`              |
+| `<name>_listen.m4a`        | `--listen-copy`, or any web UI job — audio for the transcript editor. |
 | `<name>_subtitled.mp4`     | `--burn`                                        |
 | `<name>_analysis.md`       | `--analyze`                                     |
 | `<name>_analysis_notes.md` | `--analyze` on a transcript longer than one chunk — the per-chunk notes. |
@@ -533,8 +551,15 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 - *Action items* writes the JSON and CSV files; both can be previewed in the page.
 - *Ask your recordings* (below the jobs) searches every transcript in the output folder and, with `OPENAI_API_KEY`, answers with numbered sources you can expand.
 - The preset menu under *AI analysis* picks the kind of report. It starts on `AUDIOBAKED_PRESET`, or on "custom" when `OPENAI_SYSTEM_PROMPT` is set.
+- While a job runs, its card shows the log as it happens (AudioBaked's own messages; WhisperX's progress bars stay in the terminal). Finished jobs keep it under *Log*.
+- The job list is saved to `<output-dir>/.audiobaked-jobs.json` and restored when the server starts. A job the server was running when it stopped comes back as *interrupted*: add it again. *×* removes a finished job from the list; its files stay.
+- **Transcript editor:** *✏️ Edit transcript* on a finished job, or *Transcript editor* at the top of the page (`/edit`) for any recording in the output folder:
+  - Click a time to play from there; the line being played is highlighted.
+  - Fix a line's text, pick its speaker, or clear it to delete it. Name the speakers at the top. *Save* (or Ctrl/⌘+S) rewrites `<name>.txt`, `.srt`, `.vtt` (and the karaoke `.ass`), `_segments.json` and `speakers.json`. Subtitles keep the line length of the first run.
+  - An edited line keeps its start and end, but its words are spread evenly over it, so karaoke timing for that line is approximate.
+  - The analysis, translations, chapters, clips and burned video are not redone. Delete the ones you want updated and run `main.py` on the file again: only those are made, from the edited transcript.
+  - Web UI jobs keep a small `<name>_listen.m4a` for the player (`AUDIOBAKED_LISTEN_COPY=0` to turn this off). For recordings made with the CLI, it plays `<name>.mp3` (`--extract-audio`), `<name>_clean.wav`, or a `--listen-copy`, if any.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
-- The job list lives in memory and is cleared when the server stops; output files stay on disk.
 
 > ⚠️ The web UI has no login. Keep the default `127.0.0.1` unless you trust everyone on your network.
 
@@ -648,7 +673,9 @@ AudioBaked/
 │   ├── ask.py               # Ask questions across all transcripts (search + cited answers)
 │   ├── speakers.py          # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
 │   ├── webui.py             # Local drag-and-drop web UI on top of main.py (Flask)
-│   ├── templates/index.html # The web UI page
+│   ├── templates/           # The web UI page (index.html) and the transcript editor (editor.html)
+│   ├── editor.py            # Transcript editor backend: edits -> .txt/.srt/.vtt/speakers.json
+│   ├── watch.py             # --watch: process new recordings in a folder
 │   ├── prompts/             # Analysis presets (general, meeting, client-call, interview, podcast, lecture, reel)
 │   ├── transcribe_mlx.py    # Spanish batch transcription on Apple Silicon (mlx-whisper large-v3)
 │   ├── diarize.py           # pyannote diarization for transcribe_mlx.py --diarize
@@ -684,10 +711,7 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Live logs:** stream the pipeline's progress into the job card.
-2. [ ] **Persistent jobs:** keep the job list across server restarts.
-3. [ ] **Transcript editor:** rename speakers and fix text in the browser while listening to the audio.
-4. [ ] **Watch-folder mode:** `--watch ~/Zoom` processes new recordings automatically.
+Everything on the list is built 🎉. New ideas go here.
 
 <details>
 <summary>✅ Done</summary>
@@ -720,6 +744,10 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Docker image (`Dockerfile`, `docker-compose.yml`).
 - [x] Audio cleanup (`--clean-audio`, web UI checkbox).
 - [x] Diarization for `transcribe_mlx.py` (`--diarize`).
+- [x] Live logs in the web UI.
+- [x] Persistent job list (`.audiobaked-jobs.json`).
+- [x] Transcript editor (`/edit`, with audio playback).
+- [x] Watch-folder mode (`--watch`).
 
 </details>
 

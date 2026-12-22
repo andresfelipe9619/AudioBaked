@@ -9,8 +9,12 @@ What has been processed is remembered in <output-dir>/.audiobaked-watch.json,
 so a restart doesn't redo anything. On the first run on a folder, the files
 already in it are only noted, not processed, unless --watch-existing is given.
 """
+import contextlib
 import json
 import os
+import re
+import shutil
+import tempfile
 import time
 
 MEDIA_SUFFIXES = (
@@ -33,6 +37,36 @@ def scan(folder, recursive=False, skip_dir=None):
         if not recursive:
             break
     return found
+
+
+def output_name(path, root):
+    """For a file in a subfolder of root, a name that includes the folders
+    ("2024-05-02 Standup/zoom_0.mp4" -> "2024-05-02 Standup_zoom_0"), so recordings that share
+    a file name don't share an output folder. None for files directly in root."""
+    parts = os.path.relpath(path, root).split(os.sep)
+    if len(parts) < 2:
+        return None
+    name = "_".join(parts[:-1] + [os.path.splitext(parts[-1])[0]])
+    return re.sub(r'[<>:"/\\|?*]', "_", name)[:150]
+
+
+@contextlib.contextmanager
+def named(path, name):
+    """Yield a path to the same file under `name` (a temporary link), so outputs take that name."""
+    if not name:
+        yield path
+        return
+    tmp = tempfile.mkdtemp(prefix="audiobaked-watch-")
+    link = os.path.join(tmp, name + os.path.splitext(path)[1])
+    try:
+        try:
+            os.symlink(os.path.abspath(path), link)
+        except (OSError, NotImplementedError):  # e.g. Windows without symlink rights
+            yield path
+        else:
+            yield link
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def signature(path):

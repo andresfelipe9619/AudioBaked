@@ -887,7 +887,9 @@ def main():
 
         def process(path):
             console.rule(os.path.basename(path))
-            process_file(path, args)
+            name = watch_lib.output_name(path, args.watch) if args.watch_recursive else None
+            with watch_lib.named(path, name) as source:
+                process_file(source, args)
 
         watch_lib.Watcher(args.watch, args.output_dir, process, recursive=args.watch_recursive,
                           existing=args.watch_existing,
