@@ -26,6 +26,7 @@ pytestmark = pytest.mark.skipif(os.getenv("AUDIOBAKED_E2E") != "1", reason="set 
 
 def run(*args, timeout=900):
     env = {k: v for k, v in os.environ.items() if k not in ("HF_TOKEN", "OPENAI_API_KEY")}  # no network services
+    env.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     return subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
 
 
@@ -59,6 +60,7 @@ def test_transcribe_tiny(speech):
     r = run("main.py", str(clip), "--model", "tiny", "--language", "en", "--export-only",
             "--clean-audio", "--output-dir", str(out))
     assert r.returncode == 0, (r.stdout + r.stderr)[-4000:]
+    print(r.stdout[-2000:])
 
     rec = out / "smoke"
     text = (rec / "smoke.txt").read_text(encoding="utf-8")
