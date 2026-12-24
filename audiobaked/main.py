@@ -921,6 +921,7 @@ def main():
         console.print(f"\n⚠️ [bold yellow]{len(failures)} of {len(inputs)} item(s) failed.[/bold yellow]")
         if any(is_url(item) for item, _ in failures) and not (args.cookies_from_browser or args.cookies):
             console.print("💡 Login-gated sites (e.g. Instagram) usually need [bold]--cookies-from-browser chrome[/bold].")
+        raise SystemExit(1)  # so scripts, CI and --urls batches can tell something failed
 
 
 if __name__ == "__main__":

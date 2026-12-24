@@ -133,3 +133,13 @@ def test_find_previous_run_ignores_broken_metadata(tmp_path):
     (tmp_path / "b" / "source.json").write_text(json.dumps(["not", "a", "dict"]))
     assert main.find_previous_run("https://x", str(tmp_path)) is None
     assert main.find_previous_run("https://x", str(tmp_path / "missing")) is None
+
+
+def test_exit_code_when_an_item_fails(tmp_path, monkeypatch):
+    import pytest
+    from audiobaked import main
+    monkeypatch.setattr("sys.argv", ["audiobaked", str(tmp_path / "missing.mp4"), "--export-only",
+                                     "--output-dir", str(tmp_path)])
+    with pytest.raises(SystemExit) as e:
+        main.main()
+    assert e.value.code == 1
