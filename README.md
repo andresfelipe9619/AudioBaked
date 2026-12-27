@@ -563,6 +563,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 - The preset menu under *AI analysis* picks the kind of report. It starts on `AUDIOBAKED_PRESET`, or on "custom" when `OPENAI_SYSTEM_PROMPT` is set.
 - While a job runs, its card shows the log as it happens (AudioBaked's own messages; WhisperX's progress bars stay in the terminal). Finished jobs keep it under *Log*.
 - The job list is saved to `<output-dir>/.audiobaked-jobs.json` and restored when the server starts. A job the server was running when it stopped comes back as *interrupted*: add it again. *×* removes a finished job from the list; its files stay.
+- **Cancel** stops a job. A queued job is dropped at once and its upload deleted. A running job stops at its next step: the step in progress (a download, the transcription, a video render) finishes first, so it can take a while on a long recording. Files it already wrote stay in the output folder, and running it again picks up from them.
 - **Transcript editor:** *✏️ Edit transcript* on a finished job, or *Transcript editor* at the top of the page (`/edit`) for any recording in the output folder:
   - Click a time to play from there; the line being played is highlighted.
   - Fix a line's text, pick its speaker, or clear it to delete it. Name the speakers at the top. *Save* (or Ctrl/⌘+S) rewrites `<name>.txt`, `.srt`, `.vtt` (and the karaoke `.ass`), `_segments.json` and `speakers.json`. Subtitles keep the line length of the first run.
@@ -722,10 +723,9 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Cancel a job:** stop a running or queued job from the web UI.
-2. [ ] **Progress in the web UI:** a percentage or stage bar (downloading → transcribing → aligning → speakers → AI) instead of only log lines.
-3. [ ] **Editor: split, merge and find & replace:** split a line at the cursor, join two lines, and replace a misheard word everywhere (optionally saving it to `transcript_fixes.json`).
-4. [ ] **Low-confidence words:** keep WhisperX's word scores and highlight doubtful words in the editor, so you know where to listen.
+1. [ ] **Progress in the web UI:** a percentage or stage bar (downloading → transcribing → aligning → speakers → AI) instead of only log lines.
+2. [ ] **Editor: split, merge and find & replace:** split a line at the cursor, join two lines, and replace a misheard word everywhere (optionally saving it to `transcript_fixes.json`).
+3. [ ] **Low-confidence words:** keep WhisperX's word scores and highlight doubtful words in the editor, so you know where to listen.
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
@@ -786,6 +786,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Transcript editor (`/edit`, with audio playback).
 - [x] Watch-folder mode (`--watch`).
 - [x] End-to-end smoke test (`tests/e2e`, `ci/e2e.yml`).
+- [x] Cancel a job from the web UI.
 
 </details>
 
