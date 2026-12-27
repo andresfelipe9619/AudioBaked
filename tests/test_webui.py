@@ -40,7 +40,7 @@ def wait_for(client, job_id, timeout=5):
     deadline = time.time() + timeout
     while time.time() < deadline:
         job = client.get(f"/api/jobs/{job_id}").get_json()
-        if job["status"] in ("done", "failed"):
+        if job["status"] in webui.FINISHED:
             return job
         time.sleep(0.02)
     raise AssertionError("job did not finish")
@@ -227,3 +227,50 @@ def test_job_log_with_rich(monkeypatch):
     log = webui._jobs["r"]["log"]
     assert log[0].startswith("🎤 Transcribing with a long line xxx") and "[bold]" not in log[0]
     assert "2/3 call.mp4" in log[-1]
+
+
+def test_cancel_queued_and_running_jobs(app, monkeypatch):
+    client, _ = app
+    import threading
+    started, release = threading.Event(), threading.Event()
+    seen = []
+
+    def process_file(path, args):
+        webui.get_pipeline().console.print("step one")
+        started.set()
+        release.wait(5)
+        try:
+            webui.get_pipeline().console.print("step two")  # the cancel takes effect here
+        except Exception:  # pipeline-style handler: must not swallow the cancel
+            seen.append("swallowed")
+        seen.append("kept going")
+        return "/nowhere"
+
+    class Console:
+        def __init__(self, file, **kwargs):
+            self.file = file
+
+        def print(self, *parts, **kwargs):
+            self.file.write(" ".join(map(str, parts)) + "\n")
+
+    monkeypatch.setattr(webui, "Console", Console)
+    monkeypatch.setattr(webui, "_pipeline", SimpleNamespace(process_file=process_file, process_url=None,
+                                                             console=None))
+    first = client.post("/api/jobs", data={"files": (io.BytesIO(b"x"), "a.mp3")},
+                        content_type="multipart/form-data").get_json()[0]
+    second = client.post("/api/jobs", data={"files": (io.BytesIO(b"x"), "b.mp3")},
+                         content_type="multipart/form-data").get_json()[0]
+    assert started.wait(5)
+
+    r = client.post(f"/api/jobs/{second['id']}/cancel")
+    assert r.status_code == 200 and r.get_json()["status"] == "cancelled"
+    assert not os.path.exists(webui._jobs[second["id"]]["_upload_dir"])
+
+    r = client.post(f"/api/jobs/{first['id']}/cancel")
+    assert r.get_json()["status"] == "running" and r.get_json()["cancel_requested"]
+    release.set()
+    job = wait_for(client, first["id"])
+    assert job["status"] == "cancelled" and job["log"][-1] == "Cancelled." and seen == []
+    assert client.post(f"/api/jobs/{first['id']}/cancel").status_code == 400
+    assert client.post("/api/jobs/nope/cancel").status_code == 404
+    assert client.delete(f"/api/jobs/{second['id']}").status_code == 204

@@ -10,7 +10,8 @@ worker (models are heavy); the page polls for status, shows each job's log
 as it runs, and lists the outputs. Uploaded files are stored in a temp folder
 and deleted after processing. The job list is saved in the output folder
 (.audiobaked-jobs.json), so it survives a restart. /edit opens the transcript
-editor.
+editor. A queued job can be cancelled at once; a running one stops at its next
+step (the step in progress, such as transcription, finishes first).
 
 The server binds to 127.0.0.1 by default. It has no authentication, so only
 use --host 0.0.0.0 on a network you trust.
@@ -49,7 +50,7 @@ PREVIEW_MAX_CHARS = 200_000
 JOBS_FILE = ".audiobaked-jobs.json"
 LOG_LINES = 300  # per job, the most recent
 LOG_SAVE_SECONDS = 5
-FINISHED = ("done", "failed", "interrupted")
+FINISHED = ("done", "failed", "interrupted", "cancelled")
 # What is saved of a job; uploads (_path, _upload_dir) are temporary and not kept.
 SAVED_KEYS = ("id", "kind", "source", "status", "options", "created_at", "started_at", "finished_at",
               "files", "error", "log", "recording", "_dir")
@@ -131,6 +132,16 @@ def _append_log(job_id, lines):
             _save_jobs()
 
 
+class JobCancelled(BaseException):
+    """Raised inside a running job when it was cancelled. A BaseException, so the pipeline's
+    `except Exception` handlers (which log a warning and carry on) don't swallow it."""
+
+
+def _cancel_requested(job_id):
+    with _jobs_lock:
+        return bool(_jobs.get(job_id, {}).get("cancel_requested"))
+
+
 class JobLog:
     """File-like object for a rich Console: keeps the job's lines, and still prints to the terminal."""
 
@@ -138,6 +149,9 @@ class JobLog:
         self.job_id, self._partial = job_id, ""
 
     def write(self, text):
+        # The pipeline prints at every step, so this is where a cancel takes effect.
+        if _cancel_requested(self.job_id):
+            raise JobCancelled()
         if sys.__stdout__:
             sys.__stdout__.write(text)
         lines = (self._partial + text).split("\n")
@@ -210,9 +224,12 @@ def build_args(options, output_dir):
 
 def run_job(job_id):
     with _jobs_lock:
-        job = _jobs[job_id]
+        job = _jobs.get(job_id)
+        if not job or job["status"] != "queued":  # cancelled or removed while it waited
+            return
         source, kind, options, upload_dir = job["source"], job["kind"], job["_options"], job.get("_upload_dir")
-    _set(job_id, status="running", started_at=time.time())
+        job.update(status="running", started_at=time.time())
+        _save_jobs()
     try:
         pipeline = get_pipeline()
         args = build_args(options, app.config["OUTPUT_DIR"])
@@ -229,6 +246,9 @@ def run_job(job_id):
         _set(job_id, status="done", _dir=execution_dir, files=list_outputs(execution_dir),
              recording=os.path.basename(execution_dir) if editor.recording_dir(
                  os.path.dirname(execution_dir), os.path.basename(execution_dir)) else None)
+    except JobCancelled:
+        _append_log(job_id, ["Cancelled."])
+        _set(job_id, status="cancelled", error="Cancelled. Files it had already written stay in the output folder.")
     except Exception as e:  # report the failure in the UI, keep the worker alive
         traceback.print_exc()
         _append_log(job_id, [f"Error: {e}"])
@@ -410,6 +430,26 @@ def _get_job(job_id):
 @app.get("/api/jobs/<job_id>")
 def get_job(job_id):
     return jsonify(_public(_get_job(job_id)))
+
+
+@app.post("/api/jobs/<job_id>/cancel")
+def cancel_job(job_id):
+    """Cancel a queued job now, or ask a running one to stop at its next step."""
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if not job:
+            abort(404)
+        if job["status"] == "queued":
+            job.update(status="cancelled", error="Cancelled before it started.", finished_at=time.time())
+            upload_dir = job.get("_upload_dir")
+            if upload_dir:
+                shutil.rmtree(upload_dir, ignore_errors=True)
+        elif job["status"] == "running":
+            job["cancel_requested"] = True
+        else:
+            abort(400, "This job has already finished.")
+        _save_jobs()
+        return jsonify(_public(dict(job, log=list(job.get("log") or []))))
 
 
 @app.delete("/api/jobs/<job_id>")
