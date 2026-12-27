@@ -36,6 +36,7 @@ from werkzeug.utils import secure_filename
 from rich.console import Console
 
 from audiobaked import analysis
+from audiobaked import clean_transcripts
 from audiobaked import editor
 from audiobaked import ask as ask_lib
 from audiobaked import subtitles
@@ -538,6 +539,19 @@ def save_transcript(name):
     except ValueError as e:
         abort(400, str(e))
     return jsonify({"saved": files})
+
+
+@app.post("/api/recordings/<name>/fixes")
+def save_fix(name):
+    """Remember a find & replace from the editor in transcript_fixes.json, for clean_transcripts.py."""
+    _recording(name)
+    data = request.get_json(silent=True) or {}
+    path = os.path.abspath(os.getenv("AUDIOBAKED_FIXES_FILE") or clean_transcripts.DEFAULT_FIXES_FILE)
+    try:
+        added = editor.add_fix(path, data.get("find", ""), data.get("replace", ""), f"editor: {name}")
+    except ValueError as e:
+        abort(400, str(e))
+    return jsonify({"added": added, "file": os.path.basename(path)})
 
 
 @app.get("/api/recordings/<name>/audio")

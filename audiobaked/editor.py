@@ -4,8 +4,11 @@ Works on a recording's folder (<output-dir>/<name>/) through its
 <name>_segments.json, which keeps the raw labels (SPEAKER_00) and timings.
 Names live in speakers.json, as with speakers.py. Saving:
 
-* updates the segments (an edited line loses its word timings, so its
-  subtitle timing is spread over the line; empty lines are removed),
+* updates the segments. An edited line loses its word timings, so its
+  subtitle timing is spread over the line; empty lines are removed. Lines can
+  be split and merged: a split is cut at its word timings while the number of
+  words is the same (a piece whose words are unchanged keeps them), and
+  otherwise each piece gets a share of the line's time by length,
 * rewrites <name>.txt, .srt and .vtt (and the karaoke .ass if there is one)
   with the names applied, keeping the line length the first run used,
 * leaves analysis, translations, chapters and burned videos alone: delete
@@ -106,28 +109,91 @@ def clean_names(names):
     return out
 
 
+STALE = "The transcript changed on disk since the editor loaded it. Reload the page."
+
+
+def _groups(edits, count):
+    """Group the edits by the original segments they came from ("src": a run of indices, as
+    load() numbered them; without it, edit i is segment i). Consecutive edits with the same
+    src are the pieces of a split line; a src of several indices is a merged line. The groups
+    must cover every segment once, in order."""
+    if not isinstance(edits, list):
+        raise ValueError(STALE)
+    groups, expected = [], 0
+    for i, edit in enumerate(edits):
+        if not isinstance(edit, dict):
+            raise ValueError(STALE)
+        src = edit.get("src", [i] if len(edits) == count else None)
+        if not (isinstance(src, list) and src and all(isinstance(n, int) for n in src)
+                and src == list(range(src[0], src[0] + len(src)))):
+            raise ValueError(STALE)
+        if groups and groups[-1][0] == src:
+            groups[-1][1].append(edit)  # another piece of a split line
+            continue
+        if src[0] != expected:
+            raise ValueError(STALE)
+        groups.append((src, [edit]))
+        expected = src[-1] + 1
+    if expected != count:
+        raise ValueError(STALE)
+    return groups
+
+
+def _tokens(text):
+    return " ".join(str(text or "").split()).split(" ") if str(text or "").strip() else []
+
+
+def _pieces(segs, texts):
+    """Timings and words for the new lines `texts` made from the original segments `segs`."""
+    start, end = segs[0]["start"], segs[-1]["end"]
+    words = [w for s in segs for w in (s.get("words") or [])]
+    original = [t for s in segs for t in _tokens(s.get("text"))]
+    timed = len(words) == len(original) and all("start" in w and "end" in w for w in words)
+    pieces, used = [], 0
+    if timed and sum(len(_tokens(text)) for text in texts) == len(original):
+        # Same number of words (fixed spellings, a split): cut at word boundaries. A piece keeps
+        # its words' timings only if its words are unchanged.
+        for k, text in enumerate(texts):
+            n = len(_tokens(text))
+            own, was = words[used:used + n], original[used:used + n]
+            used += n
+            first, last = k == 0, k == len(texts) - 1  # the outer edges stay where they were
+            if own:
+                pieces.append((start if first else own[0]["start"], end if last else own[-1]["end"],
+                               own if _tokens(text) == was else []))
+            else:
+                pieces.append((start, start, []))
+        return pieces
+    total = sum(len(t) for t in texts) or 1
+    at = start
+    for k, text in enumerate(texts):  # words changed: share the time by length
+        share = end if k == len(texts) - 1 else at + (end - start) * len(text) / total
+        same = len(texts) == 1 and len(segs) == 1 and text == " ".join(_tokens(segs[0].get("text")))
+        pieces.append((at, share, list(words) if same else []))
+        at = share
+    return pieces
+
+
 def save(directory, edits, names):
-    """edits: [{"text", "speaker"}], one per segment, in order (from load()).
-    names: {label: name}; a missing or empty name removes it. Returns the files written."""
+    """edits: [{"text", "speaker", "src"}] in order, from load()'s segments, with lines split
+    (pieces share a src) or merged (src lists several). names: {label: name}; a missing or empty
+    name removes it. Returns the files written."""
     paths = _paths(directory)
     segments = subtitles_lib.load_segments(paths["segments"])
-    if not isinstance(edits, list) or len(edits) != len(segments):
-        raise ValueError("The transcript changed on disk since the editor loaded it. Reload the page.")
     kept = []
-    for seg, edit in zip(segments, edits):
-        text = " ".join(str((edit or {}).get("text", "")).split())[:MAX_TEXT]
-        if not text:
-            continue  # line deleted
-        speaker = str((edit or {}).get("speaker") or seg.get("speaker") or "SPEAKER_UNKNOWN")
-        if not SPEAKER_RE.match(speaker):
-            raise ValueError(f"Not a speaker label: {speaker!r}")
-        if text != " ".join(str(seg.get("text", "")).split()):
-            seg["text"], seg["words"] = text, []  # word timings no longer match
-        if speaker != seg.get("speaker"):
-            seg["speaker"] = speaker
-            for word in seg.get("words") or []:
-                word["speaker"] = speaker
-        kept.append(seg)
+    for src, group in _groups(edits, len(segments)):
+        segs = [segments[n] for n in src]
+        texts = [" ".join(str(e.get("text", "")).split())[:MAX_TEXT] for e in group]
+        for edit, text, (start, end, words) in zip(group, texts, _pieces(segs, texts)):
+            if not text:
+                continue  # line deleted
+            speaker = str(edit.get("speaker") or segs[0].get("speaker") or "SPEAKER_UNKNOWN")
+            if not SPEAKER_RE.match(speaker):
+                raise ValueError(f"Not a speaker label: {speaker!r}")
+            seg = {k: v for k, v in segs[0].items() if k not in ("start", "end", "text", "words", "speaker")}
+            seg.update(start=start, end=end, text=text, speaker=speaker,
+                       words=[dict(w, speaker=speaker) if "speaker" in w else w for w in words])
+            kept.append(seg)
     if not kept:
         raise ValueError("Nothing left to save: every line is empty.")
 
@@ -144,3 +210,30 @@ def save(directory, edits, names):
         with open(names_path, "w", encoding="utf-8") as f:
             json.dump(mapping, f, ensure_ascii=False, indent=2)
     return [os.path.basename(p) for p in [paths["segments"], paths["txt"], *written.values()]]
+
+
+def add_fix(fixes_path, find, replace, note):
+    """Remember a find & replace in transcript_fixes.json (see clean_transcripts.py) as a
+    whole-word, case-insensitive pattern. Returns False if it was already there."""
+    find, replace = " ".join(str(find).split())[:200], " ".join(str(replace).split())[:200]
+    if not find:
+        raise ValueError("Nothing to find.")
+    pattern = (r"\b" if re.match(r"\w", find) else "") + re.escape(find) + (r"\b" if re.search(r"\w$", find) else "")
+    try:
+        with open(fixes_path, encoding="utf-8") as f:
+            fixes = json.load(f)
+    except FileNotFoundError:
+        fixes = []
+    except ValueError:
+        raise ValueError(f"{os.path.basename(fixes_path)} is not valid JSON; fix it by hand first.")
+    if not isinstance(fixes, list):
+        raise ValueError(f"{os.path.basename(fixes_path)} should be a list of fixes.")
+    if any(isinstance(x, dict) and x.get("pattern") == pattern and x.get("replacement") == replace for x in fixes):
+        return False
+    fixes.append({"pattern": pattern, "replacement": replace, "why": note})
+    tmp = fixes_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(fixes, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, fixes_path)
+    return True

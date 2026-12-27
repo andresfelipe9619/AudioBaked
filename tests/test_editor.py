@@ -83,3 +83,81 @@ def test_save_errors(tmp_path):
 
 def test_layout_default(tmp_path):
     assert editor.layout(str(tmp_path / "missing.srt")) == (subtitles.DEFAULT_MAX_CHARS, subtitles.DEFAULT_MAX_LINES)
+
+
+def saved_segments(d):
+    return json.loads((d / "call_segments.json").read_text())
+
+
+def test_split_keeps_word_timings(tmp_path):
+    d = make_recording(tmp_path)
+    editor.save(str(d), [
+        {"text": "Hola", "speaker": "SPEAKER_00", "src": [0]},
+        {"text": "a todos.", "speaker": "SPEAKER_01", "src": [0]},
+        {"text": "Buenas tardes.", "speaker": "SPEAKER_01", "src": [1]},
+        {"text": "eh", "speaker": "SPEAKER_01", "src": [2]}], {})
+    segs = saved_segments(d)
+    assert [(s["text"], s["start"], s["end"]) for s in segs[:2]] == [("Hola", 0.0, 0.5), ("a todos.", 0.6, 2.0)]
+    assert [w["word"] for w in segs[1]["words"]] == ["a", "todos."]
+    assert segs[1]["speaker"] == "SPEAKER_01" and segs[1]["words"][0].get("speaker") is None
+    assert (d / "call.txt").read_text(encoding="utf-8").splitlines()[:2] == ["SPEAKER_00: Hola", "SPEAKER_01: a todos."]
+
+
+def test_split_with_edited_text_shares_time_by_length(tmp_path):
+    d = make_recording(tmp_path)
+    editor.save(str(d), [
+        {"text": "Hola a todos.", "src": [0]},
+        {"text": "Buenas", "src": [1]}, {"text": "tardes!", "src": [1]},
+        {"text": "eh", "src": [2]}], {})
+    segs = saved_segments(d)
+    assert segs[0]["words"] and segs[0]["start"] == 0.0  # untouched line keeps everything
+    assert segs[1]["start"] == 2.0 and segs[2]["end"] == 4.0 and segs[1]["end"] == segs[2]["start"]
+    assert abs(segs[1]["end"] - (2.0 + 2.0 * 6 / 13)) < 1e-9 and segs[1]["words"] == []
+
+
+def test_merge(tmp_path):
+    d = make_recording(tmp_path)
+    editor.save(str(d), [
+        {"text": "Hola a todos.", "src": [0]},
+        {"text": "Buenas tardes. eh", "speaker": "SPEAKER_01", "src": [1, 2]}], {})
+    segs = saved_segments(d)
+    assert len(segs) == 2 and (segs[1]["start"], segs[1]["end"], segs[1]["text"]) == (2.0, 6.0, "Buenas tardes. eh")
+
+
+@pytest.mark.parametrize("edits", [
+    [{"text": "a", "src": [0]}, {"text": "b", "src": [2]}],  # segment 1 missing
+    [{"text": "a", "src": [0, 1]}, {"text": "b", "src": [1, 2]}],  # overlap
+    [{"text": "a", "src": [0]}, {"text": "b", "src": [1]}, {"text": "c", "src": [0]}, {"text": "d", "src": [2]}],
+    [{"text": "a", "src": [0, 2]}, {"text": "b", "src": [1]}],  # not a run
+    [{"text": "a", "src": "0"}],
+])
+def test_bad_groups_are_refused(tmp_path, edits):
+    d = make_recording(tmp_path)
+    with pytest.raises(ValueError, match="Reload"):
+        editor.save(str(d), edits, {})
+
+
+def test_add_fix(tmp_path):
+    path = str(tmp_path / "transcript_fixes.json")
+    assert editor.add_fix(path, "  Andres  Felipe ", "Andrés Felipe", "editor: call") is True
+    assert editor.add_fix(path, "Andres Felipe", "Andrés Felipe", "again") is False
+    assert editor.add_fix(path, "c++", "C++", "x") is True
+    fixes = json.load(open(path, encoding="utf-8"))
+    assert fixes[0] == {"pattern": r"\bAndres\ Felipe\b", "replacement": "Andrés Felipe", "why": "editor: call"}
+    from audiobaked import clean_transcripts
+    pairs = clean_transcripts.load_fixes(path)
+    assert clean_transcripts.clean("andres felipe and c++ but Andresfelipe", pairs) == "Andrés Felipe and C++ but Andresfelipe"
+    with pytest.raises(ValueError):
+        editor.add_fix(path, "  ", "x", "")
+    (tmp_path / "bad.json").write_text("{")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        editor.add_fix(str(tmp_path / "bad.json"), "a", "b", "")
+
+
+def test_split_with_respelled_word_still_cuts_at_words(tmp_path):
+    d = make_recording(tmp_path)
+    editor.save(str(d), [{"text": "Hola", "src": [0]}, {"text": "a todas.", "src": [0]},
+                         {"text": "Buenas tardes.", "src": [1]}, {"text": "eh", "src": [2]}], {})
+    segs = saved_segments(d)
+    assert (segs[0]["end"], segs[1]["start"]) == (0.5, 0.6)
+    assert segs[0]["words"] and segs[1]["words"] == []  # changed piece: evenly timed

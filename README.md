@@ -247,6 +247,7 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
 | `AUDIOBAKED_LISTEN_COPY`          | `webui.py`            | `0` = don't keep a `<name>_listen.m4a` for the editor's player (default: keep it). |
+| `AUDIOBAKED_FIXES_FILE`           | `webui.py`            | Where the editor's *Remember* saves fixes (default: `transcript_fixes.json` in the folder the server runs from). |
 | `AUDIOBAKED_CHUNK_CHARS`          | `main.py`, `webui.py` | Chunk size for analyzing long transcripts (default 20000).              |
 | `WHISPER_INITIAL_PROMPT`          | all three             | Default decoder seed prompt (vocabulary hint).                          |
 | `WHISPER_HOTWORDS`                | `main.py`, `webui.py` | Default for `--hotwords`.                                               |
@@ -569,6 +570,8 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
   - Click a time to play from there; the line being played is highlighted.
   - Fix a line's text, pick its speaker, or clear it to delete it. Name the speakers at the top. *Save* (or Ctrl/⌘+S) rewrites `<name>.txt`, `.srt`, `.vtt` (and the karaoke `.ass`), `_segments.json` and `speakers.json`. Subtitles keep the line length of the first run.
   - An edited line keeps its start and end, but its words are spread evenly over it, so karaoke timing for that line is approximate.
+  - **Split and join:** *Enter* (or ✂) splits a line at the cursor, for example where a second speaker starts; pick the new line's speaker. *Backspace* at the start of a line (or ⤒) joins it to the line above. A split is cut at the word timings, so both halves stay in sync as long as the number of words is the same. A line you have just split can only be joined back to its other half until you save.
+  - **Find & replace:** replace a misheard word or name in every line (whole words, any case). Tick *Remember in transcript_fixes.json* to add it to the fixes `clean_transcripts.py` applies, so future transcripts get it too. The file is the server's `transcript_fixes.json` (`AUDIOBAKED_FIXES_FILE` to change).
   - The analysis, translations, chapters, clips and burned video are not redone. Delete the ones you want updated and run `main.py` on the file again: only those are made, from the edited transcript.
   - Web UI jobs keep a small `<name>_listen.m4a` for the player (`AUDIOBAKED_LISTEN_COPY=0` to turn this off). For recordings made with the CLI, it plays `<name>.mp3` (`--extract-audio`), `<name>_clean.wav`, or a `--listen-copy`, if any.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
@@ -724,8 +727,7 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Editor: split, merge and find & replace:** split a line at the cursor, join two lines, and replace a misheard word everywhere (optionally saving it to `transcript_fixes.json`).
-2. [ ] **Low-confidence words:** keep WhisperX's word scores and highlight doubtful words in the editor, so you know where to listen.
+1. [ ] **Low-confidence words:** keep WhisperX's word scores and highlight doubtful words in the editor, so you know where to listen.
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
@@ -784,6 +786,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Live logs in the web UI.
 - [x] Persistent job list (`.audiobaked-jobs.json`).
 - [x] Transcript editor (`/edit`, with audio playback).
+- [x] Editor: split, join and find & replace (with `transcript_fixes.json`).
 - [x] Watch-folder mode (`--watch`).
 - [x] End-to-end smoke test (`tests/e2e`, `ci/e2e.yml`).
 - [x] Cancel a job from the web UI.

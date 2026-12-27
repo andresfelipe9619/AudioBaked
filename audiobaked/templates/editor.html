@@ -28,12 +28,23 @@
   .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
   .names label { font-size: 12px; color: var(--muted); display: block; }
   input, select, textarea { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; width: 100%; }
-  .seg { display: grid; grid-template-columns: 62px 150px 1fr; gap: 10px; align-items: start; padding: 6px 8px; border-radius: 8px; }
+  .seg { display: grid; grid-template-columns: 62px 150px 1fr auto; gap: 10px; align-items: start; padding: 6px 8px; border-radius: 8px; }
   .seg.now { background: var(--now); }
   .seg button.time { border: 0; background: none; color: var(--accent); padding: 6px 0; font-variant-numeric: tabular-nums; text-align: left; }
   .seg button.time:disabled { color: var(--muted); cursor: default; }
   .seg textarea { resize: vertical; min-height: 2.2em; line-height: 1.45; field-sizing: content; }
   .seg.changed textarea { border-color: var(--accent); }
+  .tools { display: flex; gap: 2px; }
+  .tools button { border: 1px solid transparent; background: none; color: var(--muted); border-radius: 6px; padding: 4px 6px; line-height: 1; }
+  .tools button:hover:not(:disabled) { border-color: var(--line); color: var(--ink); }
+  .tools button:disabled { opacity: .3; cursor: default; }
+  .find { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .find input[type=text] { flex: 1 1 160px; width: auto; }
+  .find label { display: flex; gap: 4px; align-items: center; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .find input[type=checkbox] { width: auto; }
+  button.plain { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 6px 12px; }
+  button.plain:disabled { opacity: .5; cursor: default; }
+  mark { background: none; }
   .hint { color: var(--muted); font-size: 13px; }
   ul.recs { padding-left: 20px; }
   @media (max-width: 640px) { .seg { grid-template-columns: 1fr; gap: 4px; } }
@@ -68,7 +79,19 @@
     </div>
 
     <div class="panel">
-      <p class="hint" style="margin-top:0">Click a time to play from there. Edit a line to fix it; clear it to delete it. Saving rewrites the transcript and subtitles; an edited line keeps its start and end, but its words are timed evenly. Analysis, translations and burned videos are not redone: delete one and run again to remake it. Ctrl/⌘+S saves.</p>
+      <strong>Find &amp; replace</strong>
+      <form class="find" id="find" style="margin-top:8px">
+        <input type="text" id="find-text" placeholder="Misheard word" aria-label="Find" maxlength="200">
+        <input type="text" id="replace-text" placeholder="Replace with" aria-label="Replace with" maxlength="200">
+        <label><input type="checkbox" id="whole" checked> Whole words</label>
+        <label title="Also fix it in future transcripts with clean_transcripts.py"><input type="checkbox" id="remember"> Remember in transcript_fixes.json</label>
+        <button class="plain" id="replace-all" type="submit" disabled>Replace all</button>
+        <span class="hint" id="matches"></span>
+      </form>
+    </div>
+
+    <div class="panel">
+      <p class="hint" style="margin-top:0">Click a time to play from there. Edit a line to fix it; clear it to delete it. <b>Enter</b> (or ✂) splits a line at the cursor; <b>Backspace</b> at the start of a line (or ⤒) joins it to the line above. Saving rewrites the transcript and subtitles; an edited line keeps its start and end, but its words are timed evenly. Analysis, translations and burned videos are not redone: delete one and run again to remake it. Ctrl/⌘+S saves.</p>
       <div id="segments"></div>
     </div>
   {% endif %}
@@ -79,7 +102,7 @@
 const NAME = {{ name | tojson }};
 const $ = (s) => document.querySelector(s);
 const audio = $("#audio"), status = $("#status"), saveBtn = $("#save");
-let data = null, rows = [], dirty = false, current = -1;
+let data = null, lines = [], rows = [], dirty = false, current = -1;
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -117,37 +140,122 @@ function render() {
     });
     return el("div", {}, el("label", { textContent: label }), input);
   }));
-  rows = data.segments.map((seg, i) => {
-    const time = el("button", { className: "time", type: "button", textContent: fmt(seg.start), title: "Play from here", disabled: !data.audio,
-      onclick: () => { audio.currentTime = seg.start; audio.play(); } });
+  renderLines();
+}
+
+// Each line remembers the original segments it came from (src), so the server can keep timings.
+function sameSrc(a, b) { return a.src.length === b.src.length && a.src.every((n, i) => n === b.src[i]); }
+function wholeGroup(i) { return !(i > 0 && sameSrc(lines[i - 1], lines[i])) && !(i + 1 < lines.length && sameSrc(lines[i + 1], lines[i])); }
+function isChanged(line) { return !line.orig || line.text.trim() !== line.orig.text || line.speaker !== line.orig.speaker; }
+
+function renderLines(focus) {
+  rows = lines.map((line, i) => {
+    const time = el("button", { className: "time", type: "button", textContent: fmt(line.start), title: "Play from here", disabled: !data.audio,
+      onclick: () => { audio.currentTime = line.start; audio.play(); } });
     const speaker = el("select", { "aria-label": "Speaker" });
-    speakerOptions(speaker, seg.speaker);
-    const text = el("textarea", { value: seg.text, rows: 1, "aria-label": `Line ${i + 1}` });
-    const node = el("div", { className: "seg" }, time, speaker, text);
-    const changed = () => { node.classList.toggle("changed", text.value.trim() !== seg.text || speaker.value !== seg.speaker); markDirty(); };
+    speakerOptions(speaker, line.speaker);
+    const text = el("textarea", { value: line.text, rows: 1, "aria-label": `Line ${i + 1}` });
+    const tools = el("div", { className: "tools" },
+      el("button", { type: "button", textContent: "✂", title: "Split at the cursor (Enter)", "aria-label": `Split line ${i + 1} at the cursor`, onclick: () => split(i, text.selectionStart) }),
+      el("button", { type: "button", textContent: "⤒", title: "Join with the line above (Backspace at the start)", "aria-label": `Join line ${i + 1} with the line above`, disabled: i === 0, onclick: () => join(i) }));
+    const node = el("div", { className: "seg" }, time, speaker, text, tools);
+    node.classList.toggle("changed", isChanged(line));
+    const changed = () => { line.text = text.value; line.speaker = speaker.value; node.classList.toggle("changed", isChanged(line)); markDirty(); countMatches(); };
     text.addEventListener("input", changed);
     speaker.addEventListener("change", changed);
-    return { node, speaker, text, seg };
+    text.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); split(i, text.selectionStart); }
+      else if (e.key === "Backspace" && i > 0 && text.selectionStart === 0 && text.selectionEnd === 0) { e.preventDefault(); join(i); }
+    });
+    return { node, speaker, text, line };
   });
   $("#segments").replaceChildren(...rows.map((r) => r.node));
+  current = -1;
+  if (focus) {
+    const t = rows[focus.row].text;
+    t.focus();
+    t.setSelectionRange(focus.at, focus.at);
+  }
 }
+
+function split(i, at) {
+  const line = lines[i];
+  const before = line.text.slice(0, at).trim(), after = line.text.slice(at).trim();
+  if (!before || !after) { setStatus("Put the cursor between two words to split the line."); return; }
+  const cut = line.start + (line.end - line.start) * before.length / (before.length + after.length);  // shown only; the server times it
+  lines.splice(i, 1, { ...line, text: before, end: cut, orig: null }, { ...line, text: after, start: cut, orig: null });
+  renderLines({ row: i + 1, at: 0 });
+  markDirty();
+}
+
+function join(i) {
+  const a = lines[i - 1], b = lines[i];
+  if (!sameSrc(a, b) && !(wholeGroup(i - 1) && wholeGroup(i))) {
+    setStatus("Save first: one of these lines was just split, so it can't be joined to another line yet.", "bad");
+    return;
+  }
+  const at = a.text.trimEnd().length + (a.text.trim() ? 1 : 0);
+  const src = sameSrc(a, b) ? a.src : [...a.src, ...b.src];
+  lines.splice(i - 1, 2, { ...a, src, text: [a.text.trim(), b.text.trim()].filter(Boolean).join(" "), end: b.end, orig: null });
+  renderLines({ row: i - 1, at });
+  markDirty();
+}
+
+// Find & replace
+const findText = $("#find-text"), replaceText = $("#replace-text"), whole = $("#whole");
+function findPattern() {
+  const q = findText.value.trim();
+  if (!q) return null;
+  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(whole.checked ? `(?<![\\p{L}\\p{N}_])${esc}(?![\\p{L}\\p{N}_])` : esc, "giu");
+}
+function countMatches() {
+  const re = findPattern();
+  const n = re ? lines.reduce((sum, l) => sum + (l.text.match(re) || []).length, 0) : 0;
+  $("#matches").textContent = re ? `${n} match${n === 1 ? "" : "es"}` : "";
+  $("#replace-all").disabled = !n;
+}
+[findText, whole].forEach((x) => x.addEventListener("input", countMatches));
+$("#find").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const re = findPattern();
+  if (!re) return;
+  const repl = replaceText.value.trim();
+  let n = 0;
+  for (const l of lines) l.text = l.text.replace(re, () => { n++; return repl; }).replace(/\s+/g, " ");
+  renderLines();
+  markDirty();
+  let note = "";
+  if ($("#remember").checked) {
+    try {
+      const res = await fetch(`/api/recordings/${encodeURIComponent(NAME)}/fixes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ find: findText.value, replace: repl }) });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || res.statusText);
+      note = out.added ? ` Remembered in ${out.file}.` : ` Already in ${out.file}.`;
+    } catch (err) { note = ` Not remembered: ${err.message}`; }
+  }
+  setStatus(`Replaced ${n}. Unsaved changes.${note}`, note.startsWith(" Not") ? "bad" : "");
+  countMatches();
+});
 
 async function load() {
   const res = await fetch(`/api/recordings/${encodeURIComponent(NAME)}/transcript`);
   data = await res.json();
   if (!res.ok) { setStatus(data.error || "Could not load", "bad"); return; }
+  lines = data.segments.map((seg, i) => ({ src: [i], start: seg.start, end: seg.end, text: seg.text, speaker: seg.speaker, orig: { text: seg.text, speaker: seg.speaker } }));
   if (data.audio) { audio.src = `/api/recordings/${encodeURIComponent(NAME)}/audio`; audio.hidden = false; }
   else $("#noaudio").hidden = false;
   render();
   dirty = false; saveBtn.disabled = true;
   setStatus(`${data.segments.length} lines`);
+  countMatches();
 }
 
 async function save() {
   if (!dirty) return;
   saveBtn.disabled = true;
   setStatus("Saving…");
-  const body = { segments: rows.map((r) => ({ text: r.text.value, speaker: r.speaker.value })), names: data.names };
+  const body = { segments: lines.map((l) => ({ text: l.text, speaker: l.speaker, src: l.src })), names: data.names };
   try {
     const res = await fetch(`/api/recordings/${encodeURIComponent(NAME)}/transcript`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const out = await res.json();
@@ -163,7 +271,7 @@ async function save() {
 // Highlight the line being played, and keep it in view.
 audio.addEventListener("timeupdate", () => {
   const t = audio.currentTime;
-  let i = rows.findIndex((r) => t >= r.seg.start && t < r.seg.end);
+  let i = rows.findIndex((r) => t >= r.line.start && t < r.line.end);
   if (i === current) return;
   if (current >= 0 && rows[current]) rows[current].node.classList.remove("now");
   current = i;
