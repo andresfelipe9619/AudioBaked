@@ -58,6 +58,12 @@
   .actions { display: flex; justify-content: flex-end; margin-top: 16px; }
   .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   .top a, .job-head a { color: var(--accent); text-decoration: none; font-size: 14px; }
+  .progress { display: flex; gap: 4px; margin: 8px 0 2px; }
+  .progress span { flex: 1; font-size: 12px; padding: 3px 6px; border-radius: 4px; text-align: center; color: var(--muted); border: 1px solid var(--line, #e5ded3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .progress .step-done { color: var(--ok); border-color: currentColor; }
+  .progress .step-now { color: var(--run); border-color: currentColor; font-weight: 600; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .55; } }
+  @media (prefers-reduced-motion: reduce) { .progress .step-now { animation: none; } }
   .interrupted, .cancelled { color: var(--muted); }
   .job-head button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 2px; }
   pre.log { max-height: 220px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -230,6 +236,20 @@ async function togglePreview(job, name, pre) {
 
 const PREVIEWABLE = /\.(txt|md|srt|vtt|json|csv)$/i;
 
+const STAGE_LABELS = {{ stage_labels | tojson }};
+
+function progressNode(job) {
+  const stages = job.stages || [];
+  if (!stages.length) return null;
+  const now = stages.indexOf(job.stage);  // -1 until the first step starts
+  const bar = el("div", { className: "progress" },
+    ...stages.map((key, i) => el("span", { className: i < now ? "step-done" : i === now ? "step-now" : "", textContent: (i < now ? "✓ " : "") + STAGE_LABELS[key] })));
+  const attrs = { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": stages.length, "aria-valuenow": Math.max(now, 0),
+    "aria-valuetext": now < 0 ? "Starting" : `Step ${now + 1} of ${stages.length}: ${STAGE_LABELS[job.stage]}` };
+  for (const [k, v] of Object.entries(attrs)) bar.setAttribute(k, v);
+  return bar;
+}
+
 function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(" — "); }
 
 function renderJob(job) {
@@ -248,6 +268,7 @@ function renderJob(job) {
   const node = el("div", { className: "job" }, head, meta);
   node.dataset.id = job.id;
   if (["failed", "interrupted", "cancelled"].includes(job.status)) node.append(el("div", { className: `meta ${job.status}`, textContent: job.error }));
+  if (job.status === "running") { const bar = progressNode(job); if (bar) node.append(bar); }
   if (job.status === "running") node.append(el("pre", { className: "log", textContent: (job.log || []).join("\n") || "Starting…" }));
   else if (finished && job.log && job.log.length) node.append(el("details", {}, el("summary", { textContent: `Log (${job.log.length} line${job.log.length === 1 ? "" : "s"})` }), el("pre", { className: "log", textContent: job.log.join("\n") })));
   if (job.status === "done") {
@@ -290,6 +311,8 @@ async function refresh() {
       for (const j of jobs.filter((j) => j.status === "running")) {
         const meta = document.querySelector(`.job[data-id="${j.id}"] .meta`);
         if (meta) meta.textContent = metaText(j, meta.dataset.opts);
+        const bar = document.querySelector(`.job[data-id="${j.id}"] .progress`);
+        if (bar) { const fresh = progressNode(j); if (fresh) bar.replaceWith(fresh); }
         const log = document.querySelector(`.job[data-id="${j.id}"] pre.log`);
         if (log && j.log && j.log.length) {
           const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;

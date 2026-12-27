@@ -274,3 +274,25 @@ def test_cancel_queued_and_running_jobs(app, monkeypatch):
     assert client.post(f"/api/jobs/{first['id']}/cancel").status_code == 400
     assert client.post("/api/jobs/nope/cancel").status_code == 404
     assert client.delete(f"/api/jobs/{second['id']}").status_code == 204
+
+
+def test_progress_stages(app, monkeypatch):
+    client, _ = app
+    monkeypatch.setenv("HF_TOKEN", "x")
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    assert webui.planned_stages("url", {"analyze": True, "burn": True}) == [
+        "download", "transcribe", "align", "speakers", "ai", "video"]
+    monkeypatch.delenv("HF_TOKEN")
+    assert webui.planned_stages("file", {"analyze": True}) == ["transcribe", "align", "ai"]
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert webui.planned_stages("file", {"analyze": True, "clips": 2}) == ["transcribe", "align", "video"]
+    assert webui.stage_of("   🎬 00:10–00:40 Hook") == "video"
+    assert webui.stage_of("🗣️ Speaker hints: 2") is None and webui.stage_of("hola") is None
+
+    with webui._jobs_lock:
+        webui._jobs["p"] = {"id": "p", "log": [], "stages": ["transcribe", "align"], "stage": None}
+    webui._append_log("p", ["🎤 Transcribing with WhisperX", "🔥 Burning"])  # video isn't planned: ignored
+    assert webui._jobs["p"]["stage"] == "transcribe"
+    webui._append_log("p", ["🧭 Aligning word timings..."])
+    assert webui._jobs["p"]["stage"] == "align"
+    assert '"align": "Align"' in client.get("/").get_data(as_text=True)
