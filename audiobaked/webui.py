@@ -53,7 +53,17 @@ LOG_SAVE_SECONDS = 5
 FINISHED = ("done", "failed", "interrupted", "cancelled")
 # What is saved of a job; uploads (_path, _upload_dir) are temporary and not kept.
 SAVED_KEYS = ("id", "kind", "source", "status", "options", "created_at", "started_at", "finished_at",
-              "files", "error", "log", "recording", "_dir")
+              "files", "error", "log", "recording", "stages", "stage", "_dir")
+
+# Steps shown in a job's progress bar, in order, with the start of the log lines that begin them.
+STAGES = (
+    ("download", "Download", ("⬇️",)),
+    ("transcribe", "Transcribe", ("🎤",)),
+    ("align", "Align", ("🧭",)),
+    ("speakers", "Speakers", ("🗣️ Finding",)),
+    ("ai", "AI", ("🏷️ Guessing", "🌍", "📑", "✂️", "🤖", "✅ Extracting action items")),
+    ("video", "Video", ("🔥", "🎬")),
+)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("AUDIOBAKED_MAX_UPLOAD_MB", "2048")) * 1024 * 1024
@@ -122,10 +132,39 @@ def load_jobs(output_dir):
 _last_log_save = [0.0]
 
 
+def planned_stages(kind, options):
+    """The progress steps a job with these options goes through."""
+    ai = (options.get("analyze") or options.get("action_items") or options.get("guess_speaker_names")
+          or options.get("translate") or options.get("chapters") or options.get("clips"))
+    wanted = {
+        "download": kind == "url",
+        "transcribe": True,
+        "align": True,
+        "speakers": bool(os.getenv("HF_TOKEN")),
+        "ai": bool(ai) and bool(os.getenv("OPENAI_API_KEY")),
+        "video": bool(options.get("burn") or options.get("clips")),
+    }
+    return [key for key, _, _ in STAGES if wanted[key]]
+
+
+def stage_of(line):
+    """The progress step a log line starts, if any."""
+    text = line.strip()
+    for key, _, starts in STAGES:
+        if text.startswith(starts):
+            return key
+    return None
+
+
 def _append_log(job_id, lines):
     with _jobs_lock:
-        log = _jobs[job_id].setdefault("log", [])
+        job = _jobs[job_id]
+        log = job.setdefault("log", [])
         log.extend(lines)
+        for line in lines:
+            key = stage_of(line)
+            if key and key in (job.get("stages") or ()):
+                job["stage"] = key
         del log[:-LOG_LINES]
         if time.time() - _last_log_save[0] > LOG_SAVE_SECONDS:  # so a crash keeps most of the log
             _last_log_save[0] = time.time()
@@ -290,6 +329,8 @@ def _new_job(kind, source, options, **private):
         "error": None,
         "log": [],
         "recording": None,
+        "stages": planned_stages(kind, options),
+        "stage": None,
         "_options": options,
         **private,
     }
@@ -363,6 +404,7 @@ def index():
         styles=list(subtitles.STYLES),
         default_preset=None if os.getenv("OPENAI_SYSTEM_PROMPT") else (os.getenv("AUDIOBAKED_PRESET") or analysis.DEFAULT_PRESET),
         has_hf=bool(os.getenv("HF_TOKEN")),
+        stage_labels={key: label for key, label, _ in STAGES},
     )
 
 

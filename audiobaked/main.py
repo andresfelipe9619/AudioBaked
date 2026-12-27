@@ -152,6 +152,7 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
     del model
 
     # 2. Align whisper output
+    console.print("🧭 [cyan]Aligning word timings...[/cyan]")
     model_a, metadata = whisperx.load_align_model(language_code=result["language"], device=device)
     result = whisperx.align(result["segments"], model_a, metadata, audio, device, return_char_alignments=False)
 
@@ -162,6 +163,7 @@ def transcribe(file_path, model_size, output_dir, language=None, speaker_count=N
 
     # 3. Assign speaker labels
     if HF_TOKEN:
+        console.print("🗣️ [cyan]Finding who speaks when...[/cyan]")
         diarize_model = load_diarization_pipeline(device)
         if speaker_count:
             console.print(f"🗣️ [dim]Speaker hints:[/dim] {speaker_count}")
@@ -451,6 +453,8 @@ def name_speakers(transcript, files, output_dir, args):
     if not (names or names_file or guess):
         return transcript
     client = get_client() if guess and OPENAI_API_KEY else None
+    if client:
+        console.print("🏷️ [cyan]Guessing speaker names...[/cyan]")
     mapping = speakers_lib.resolve(
         transcript, names, names_file, guess, client, getattr(args, "analysis_model", None),
         log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
