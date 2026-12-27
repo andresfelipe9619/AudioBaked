@@ -172,6 +172,7 @@ docker run --rm --env-file .env -v "$PWD:/data" -v audiobaked-models:/models aud
 - Settings come from `.env` (`--env-file .env`, or `env_file` in `docker-compose.yml`). Without a `.env`, remove `--env-file`.
 - The image is CPU-only by default, which keeps it smaller. For an NVIDIA GPU, build with `--build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124` and run with `--gpus all` (needs the NVIDIA Container Toolkit).
 - On a Mac, Docker can't use the Apple GPU: `transcribe_mlx.py` must run natively.
+- The image includes NLTK's sentence data, so with the models already in the `models` volume it runs with no network at all. Building behind an HTTP proxy: add `--build-arg NLTK_ALLOW_PROXIED_URLOPEN=1`.
 - Browser cookies (`--cookies-from-browser`) don't work inside the container. Export a `cookies.txt` and pass `--cookies cookies.txt` instead.
 
 ---
@@ -186,6 +187,15 @@ python -m pytest tests
 ```
 
 `ci/tests.yml` is a GitHub Actions workflow that runs the suite on Python 3.9 and 3.12 for every pull request and push to `main`. To turn it on, copy it to `.github/workflows/tests.yml`.
+
+**End-to-end smoke test.** `tests/e2e` runs the real pipeline: WhisperX `tiny` on a few seconds of speech made with `espeak-ng`, with `--clean-audio`, then a re-run that must reuse the transcript. It also checks that `torch` and `torchaudio` match and that diarization imports. It needs the full install, `ffmpeg` and `espeak-ng`, and downloads about 150 MB of models the first time, so it only runs when asked:
+
+```bash
+sudo apt-get install espeak-ng      # macOS: brew install espeak-ng
+AUDIOBAKED_E2E=1 python -m pytest tests/e2e -v
+```
+
+`ci/e2e.yml` runs it weekly, on demand, and on pull requests that touch dependencies or the transcription code (copy it to `.github/workflows/e2e.yml`).
 
 ---
 
@@ -685,8 +695,8 @@ AudioBaked/
 │                            # Launchers, so python main.py ... works from a checkout
 ├── pyproject.toml           # Package metadata, extras and the audiobaked commands
 ├── Dockerfile, docker-compose.yml, .dockerignore   # The Docker image
-├── tests/                   # pytest suite (python -m pytest tests)
-├── ci/tests.yml             # GitHub Actions workflow for the tests (copy to .github/workflows/)
+├── tests/                   # pytest suite (python -m pytest tests); tests/e2e runs the real pipeline
+├── ci/tests.yml, ci/e2e.yml # GitHub Actions workflows: tests, and the real-pipeline smoke test (copy to .github/workflows/)
 ├── requirements-dev.txt     # What the tests need (no WhisperX/torch)
 ├── requirements.txt         # Python dependencies
 └── README.md                # You are here
@@ -703,6 +713,7 @@ AudioBaked/
 - **Spreadsheets:** `<name>_actions.csv` is UTF-8 with a BOM, so Excel shows accents correctly when you double-click it.
 - **Long transcripts:** A chunked analysis makes one request per chunk plus one or more to combine them. Raise `--chunk-chars` for fewer, larger requests (o4-mini accepts far more than the default), or lower it for more detailed notes.
 - **Windows paths:** Wrap paths with spaces in double quotes.
+- **First run downloads:** WhisperX fetches the Whisper model (Hugging Face), an alignment model per language (PyTorch's servers or Hugging Face) and NLTK's `punkt_tab` sentence data. Behind a company HTTP proxy, recent NLTK refuses that last download; set `NLTK_ALLOW_PROXIED_URLOPEN=1` if you trust the proxy, or run `python -m nltk.downloader punkt_tab` once. The Docker image already includes it.
 
 ---
 
@@ -711,11 +722,10 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **End-to-end smoke test:** a CI job that runs the real pipeline with the `tiny` model on a 5-second clip, so a broken WhisperX/torch release (like the `torchaudio` mismatch fixed earlier) is caught before users hit it.
-2. [ ] **Cancel a job:** stop a running or queued job from the web UI.
-3. [ ] **Progress in the web UI:** a percentage or stage bar (downloading → transcribing → aligning → speakers → AI) instead of only log lines.
-4. [ ] **Editor: split, merge and find & replace:** split a line at the cursor, join two lines, and replace a misheard word everywhere (optionally saving it to `transcript_fixes.json`).
-5. [ ] **Low-confidence words:** keep WhisperX's word scores and highlight doubtful words in the editor, so you know where to listen.
+1. [ ] **Cancel a job:** stop a running or queued job from the web UI.
+2. [ ] **Progress in the web UI:** a percentage or stage bar (downloading → transcribing → aligning → speakers → AI) instead of only log lines.
+3. [ ] **Editor: split, merge and find & replace:** split a line at the cursor, join two lines, and replace a misheard word everywhere (optionally saving it to `transcript_fixes.json`).
+4. [ ] **Low-confidence words:** keep WhisperX's word scores and highlight doubtful words in the editor, so you know where to listen.
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
@@ -775,6 +785,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Persistent job list (`.audiobaked-jobs.json`).
 - [x] Transcript editor (`/edit`, with audio playback).
 - [x] Watch-folder mode (`--watch`).
+- [x] End-to-end smoke test (`tests/e2e`, `ci/e2e.yml`).
 
 </details>
 

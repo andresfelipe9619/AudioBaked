@@ -30,6 +30,13 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --upgrade pip \
     && pip install ${TORCH_INDEX:+--extra-index-url "$TORCH_INDEX"} -r /tmp/requirements.txt
 
+# NLTK sentence data that WhisperX's alignment downloads on first use. Baked in, so containers
+# work offline and don't fetch it on every run (it would land in the throwaway home folder).
+# Behind an HTTP proxy, NLTK refuses the download unless told the proxy is trusted:
+#   docker build --build-arg NLTK_ALLOW_PROXIED_URLOPEN=1 ...
+ARG NLTK_ALLOW_PROXIED_URLOPEN=
+RUN python -c "import nltk, sys; sys.exit(0 if nltk.download('punkt_tab', download_dir='/usr/share/nltk_data', raise_on_error=True) else 1)"
+
 COPY pyproject.toml README.md /src/
 COPY audiobaked /src/audiobaked
 RUN pip install --no-deps /src && audiobaked --version

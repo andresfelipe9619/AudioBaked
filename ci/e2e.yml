@@ -1,0 +1,45 @@
+# GitHub Actions workflow: the real pipeline on a few seconds of speech (tests/e2e).
+# To turn it on, copy this file to .github/workflows/e2e.yml.
+#
+# Runs weekly, by hand (Actions > E2E > Run workflow), and on pull requests that
+# change dependencies or the transcription code, so a WhisperX/torch release
+# that breaks things is caught early. About 5 minutes on a CPU runner.
+
+name: E2E
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - requirements.txt
+      - pyproject.toml
+      - Dockerfile
+      - audiobaked/main.py
+      - audiobaked/audio.py
+      - audiobaked/subtitles.py
+      - tests/e2e/**
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
+      - name: Install (CPU torch, much smaller than the default CUDA build)
+        run: pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt pytest
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-tiny-v1
+      - run: AUDIOBAKED_E2E=1 python -m pytest tests/e2e -v
