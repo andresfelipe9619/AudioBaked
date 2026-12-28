@@ -296,3 +296,16 @@ def test_progress_stages(app, monkeypatch):
     webui._append_log("p", ["🧭 Aligning word timings..."])
     assert webui._jobs["p"]["stage"] == "align"
     assert '"align": "Align"' in client.get("/").get_data(as_text=True)
+
+
+def test_editor_fixes_route(app, tmp_path, monkeypatch):
+    client, _ = app
+    d = tmp_path / "out" / "call"
+    d.mkdir(parents=True)
+    (d / "call_segments.json").write_text("[]")
+    monkeypatch.setenv("AUDIOBAKED_FIXES_FILE", str(tmp_path / "fixes.json"))
+    r = client.post("/api/recordings/call/fixes", json={"find": "Juan", "replace": "Joan"})
+    assert r.status_code == 200 and r.get_json() == {"added": True, "file": "fixes.json"}
+    assert json.loads((tmp_path / "fixes.json").read_text())[0]["why"] == "editor: call"
+    assert client.post("/api/recordings/call/fixes", json={"find": ""}).status_code == 400
+    assert client.post("/api/recordings/nope/fixes", json={"find": "a"}).status_code == 404
