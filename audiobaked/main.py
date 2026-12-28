@@ -19,6 +19,7 @@ from audiobaked import reels as reels_lib
 from audiobaked import translate as translate_lib
 from audiobaked import watch as watch_lib
 from audiobaked import speakers as speakers_lib
+from audiobaked import speaker_stats as speaker_stats_lib
 from audiobaked import subtitles as subtitles_lib
 from audiobaked.downloader import add_download_args, collect_inputs, downloaded, is_url
 
@@ -264,6 +265,27 @@ def speaker_mapping(execution_dir):
     return speakers_lib.load_names_file(path) if os.path.isfile(path) else {}
 
 
+def recording_stats(execution_dir, basename):
+    """Speaker stats from the saved segments, with names applied ([] without diarization)."""
+    path = os.path.join(execution_dir, basename + "_segments.json")
+    if not os.path.isfile(path):
+        return []
+    try:
+        return speaker_stats_lib.compute(subtitles_lib.load_segments(path), speaker_mapping(execution_dir))
+    except (OSError, ValueError):
+        return []
+
+
+def write_speaker_stats(paths, execution_dir, basename):
+    stats = recording_stats(execution_dir, basename)
+    if not stats:
+        return []
+    speaker_stats_lib.write_csv(stats, paths["speaker_stats"])
+    console.print("📊 [green]Talk time:[/green] " + " · ".join(f"{e['speaker']} {e['share_percent']:g}%" for e in stats)
+                  + f" [dim]({os.path.basename(paths['speaker_stats'])})[/dim]")
+    return stats
+
+
 def needs_segments(paths, what):
     if os.path.isfile(paths["segments"]):
         return True
@@ -390,6 +412,7 @@ def analyze_transcript(text, basename, output_dir, options=None):
     console.print(f"🤖 [bold cyan]Sending transcript to {where} for analysis "
                   f"({model}, {prompt_source})...[/bold cyan]")
 
+    stats = recording_stats(output_dir, basename)
     analysis, notes = analysis_lib.analyze(
         text,
         client=get_client(),
@@ -397,6 +420,7 @@ def analyze_transcript(text, basename, output_dir, options=None):
         system_prompt=system_prompt,
         chunk_chars=getattr(options, "chunk_chars", None),
         log=lambda msg: console.print(f"   [dim]{msg}[/dim]"),
+        context="Talk time per speaker:\n" + speaker_stats_lib.summary(stats) if stats else None,
     )
 
     console.print("🧠 [bold magenta]Analysis Result:[/bold magenta]")
@@ -486,6 +510,7 @@ def output_paths(execution_dir, basename):
         "video": path("_subtitled.mp4"),
         "analysis": path("_analysis.md"),
         "actions": path("_actions.json"),
+        "speaker_stats": path("_speakers.csv"),
     }
 
 
@@ -575,6 +600,7 @@ def finish(execution_dir, basename, transcript, args, video_path=None):
 def _finish(paths, execution_dir, basename, transcript, args, video_path):
     named = [p for p in (paths["txt"], paths["srt"], paths["vtt"]) if os.path.isfile(p)]
     transcript = name_speakers(transcript, named, execution_dir, args)
+    write_speaker_stats(paths, execution_dir, basename)  # cheap, and names may have changed
     translate_outputs(paths, execution_dir, args)
 
     if args.export_only:

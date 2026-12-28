@@ -11,6 +11,7 @@ Names live in speakers.json, as with speakers.py. Saving:
   otherwise each piece gets a share of the line's time by length,
 * rewrites <name>.txt, .srt and .vtt (and the karaoke .ass if there is one)
   with the names applied, keeping the line length the first run used,
+* rewrites <name>_speakers.csv (talk time per speaker) when there are speakers,
 * leaves analysis, translations, chapters and burned videos alone: delete
   one and run main.py again to remake it from the edited transcript.
 """
@@ -18,6 +19,7 @@ import json
 import os
 import re
 
+from audiobaked import speaker_stats as stats_lib
 from audiobaked import speakers as speakers_lib
 from audiobaked import subtitles as subtitles_lib
 
@@ -73,7 +75,7 @@ def audio_file(directory):
 def _paths(directory):
     base = os.path.join(directory, os.path.basename(directory))
     return {k: base + ext for k, ext in (("segments", "_segments.json"), ("txt", ".txt"), ("srt", ".srt"),
-                                         ("vtt", ".vtt"), ("ass", ".ass"))}
+                                         ("vtt", ".vtt"), ("ass", ".ass"), ("stats", "_speakers.csv"))}
 
 
 def _names(directory):
@@ -97,6 +99,7 @@ def load(directory):
         "segments": [{"start": s["start"], "end": s["end"], "speaker": s.get("speaker") or "SPEAKER_UNKNOWN",
                       "text": str(s.get("text", "")).strip(), "words": word_scores(s)} for s in segments],
         "doubt_score": doubt_score(),
+        "stats": stats_lib.compute(segments, _names(directory)),
         "labels": labels,
         "names": _names(directory),
         "audio": audio_file(directory),
@@ -232,7 +235,11 @@ def save(directory, edits, names):
     if mapping or os.path.isfile(names_path):
         with open(names_path, "w", encoding="utf-8") as f:
             json.dump(mapping, f, ensure_ascii=False, indent=2)
-    return [os.path.basename(p) for p in [paths["segments"], paths["txt"], *written.values()]]
+    files = [paths["segments"], paths["txt"], *written.values()]
+    stats = stats_lib.compute(kept, mapping)
+    if stats:
+        files.append(stats_lib.write_csv(stats, paths["stats"]))
+    return [os.path.basename(p) for p in files]
 
 
 def add_fix(fixes_path, find, replace, note):

@@ -177,8 +177,10 @@ def _merge_until_fits(client, model, notes, max_chars, log):
     return notes
 
 
-def analyze(text, client, model=None, system_prompt="", chunk_chars=None, log=print):
-    """Analyze a transcript. Returns (analysis, notes), notes is None if not chunked."""
+def analyze(text, client, model=None, system_prompt="", chunk_chars=None, log=print, context=None):
+    """Analyze a transcript. Returns (analysis, notes), notes is None if not chunked.
+    context: facts about the whole recording (e.g. speaker stats), given with the final request."""
+    extra = f"Facts measured from the recording's timings:\n{context.strip()}\n\n" if context and context.strip() else ""
     model = model or default_model()
     chunk_chars = chunk_chars or default_chunk_chars()
     text = text.strip()
@@ -187,7 +189,7 @@ def analyze(text, client, model=None, system_prompt="", chunk_chars=None, log=pr
 
     chunks = chunk_text(text, chunk_chars)
     if len(chunks) == 1:
-        return chat(client, model, system_prompt, f"Analyze this transcript:\n\n{text}"), None
+        return chat(client, model, system_prompt, f"{extra}Analyze this transcript:\n\n{text}"), None
 
     log(f"Long transcript ({len(text):,} characters): analyzing in {len(chunks)} chunks...")
     map_prompt = MAP_PROMPT.format(instructions=system_prompt)
@@ -201,7 +203,7 @@ def analyze(text, client, model=None, system_prompt="", chunk_chars=None, log=pr
     log("Writing the final analysis...")
     analysis = chat(
         client, model, system_prompt,
-        "Analyze this transcript. It was long, so here are detailed notes taken on its "
+        extra + "Analyze this transcript. It was long, so here are detailed notes taken on its "
         "consecutive parts, in order. Base the analysis on all of them:\n\n" + "\n\n".join(merged),
     )
     return analysis, "\n\n".join(notes)

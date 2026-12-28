@@ -53,7 +53,8 @@ def test_save_rewrites_files(tmp_path):
         {"text": "Buenas tardes, equipo.", "speaker": "SPEAKER_00"},  # text and speaker changed
         {"text": "  ", "speaker": "SPEAKER_01"},                       # deleted
     ], {"SPEAKER_00": " Ana ", "SPEAKER_01": "", "bogus": "x"})
-    assert files == ["call_segments.json", "call.txt", "call.srt", "call.vtt", "call.ass"]
+    assert files == ["call_segments.json", "call.txt", "call.srt", "call.vtt", "call.ass", "call_speakers.csv"]
+    assert "Ana,SPEAKER_00,4.0,100.0,1," in (d / "call_speakers.csv").read_text(encoding="utf-8-sig")
     segs = subtitles.load_segments(str(d / "call_segments.json"))
     assert len(segs) == 2 and len(segs[0]["words"]) == 3
     assert segs[1] == {"start": 2.0, "end": 4.0, "text": "Buenas tardes, equipo.", "speaker": "SPEAKER_00", "words": []}
@@ -193,3 +194,10 @@ def test_scores_survive_a_split(tmp_path):
     data = editor.load(str(d))
     assert data["segments"][0]["words"] == [[0.0, 0.9], [0.6, 0.1]]
     assert data["segments"][1]["words"] == [[0.8, 0.8]]
+
+
+def test_load_has_stats(tmp_path):
+    d = make_recording(tmp_path)
+    (d / "speakers.json").write_text('{"SPEAKER_01": "Luis"}', encoding="utf-8")
+    stats = editor.load(str(d))["stats"]
+    assert [(e["speaker"], e["turns"]) for e in stats] == [("Luis", 1), ("SPEAKER_00", 1)]
