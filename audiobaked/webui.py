@@ -13,11 +13,15 @@ and deleted after processing. The job list is saved in the output folder
 editor. A queued job can be cancelled at once; a running one stops at its next
 step (the step in progress, such as transcription, finishes first).
 
-The server binds to 127.0.0.1 by default. It has no authentication, so only
-use --host 0.0.0.0 on a network you trust.
+The server binds to 127.0.0.1 by default. To share it, set a token
+(AUDIOBAKED_TOKEN or --token): the page then asks for it once and keeps it in
+a cookie, and API clients send it as "Authorization: Bearer <token>". Without
+a token there is no login, so only use --host 0.0.0.0 on a network you trust.
 """
 import argparse
 import contextlib
+import hashlib
+import hmac
 import json
 import os
 import queue
@@ -31,7 +35,7 @@ import uuid
 from types import SimpleNamespace
 
 from dotenv import load_dotenv
-from flask import Flask, abort, jsonify, render_template, request, send_from_directory
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory
 from werkzeug.utils import secure_filename
 from rich.console import Console
 
@@ -69,6 +73,9 @@ STAGES = (
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("AUDIOBAKED_MAX_UPLOAD_MB", "2048")) * 1024 * 1024
 app.config["OUTPUT_DIR"] = os.path.abspath("output")
+app.config["TOKEN"] = os.getenv("AUDIOBAKED_TOKEN") or None
+TOKEN_COOKIE = "audiobaked_session"
+OPEN_PATHS = ("/login",)
 
 _jobs = {}
 _jobs_lock = threading.Lock()
@@ -406,6 +413,7 @@ def index():
         default_preset=None if os.getenv("OPENAI_SYSTEM_PROMPT") else (os.getenv("AUDIOBAKED_PRESET") or analysis.DEFAULT_PRESET),
         has_hf=bool(os.getenv("HF_TOKEN")),
         stage_labels={key: label for key, label, _ in STAGES},
+        has_token=bool(app.config.get("TOKEN")),
     )
 
 
@@ -599,6 +607,69 @@ def preview_file(job_id, name):
     return jsonify({"name": name, "text": text[:PREVIEW_MAX_CHARS], "truncated": truncated})
 
 
+def _session_value(token):
+    """What the login cookie holds: derived from the token, so the cookie doesn't reveal it."""
+    return hmac.new(token.encode(), b"audiobaked-session-v1", hashlib.sha256).hexdigest()
+
+
+def _authorized(token):
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip().encode(), token.encode()):
+        return True
+    cookie = request.cookies.get(TOKEN_COOKIE, "")
+    return bool(cookie) and hmac.compare_digest(cookie.encode(), _session_value(token).encode())
+
+
+def _safe_next(target):
+    """Only redirect back to a path on this server."""
+    return target if target and target.startswith("/") and not target.startswith("//") and "\\" not in target else "/"
+
+
+@app.before_request
+def require_token():
+    token = app.config.get("TOKEN")
+    if not token or request.path in OPEN_PATHS or _authorized(token):
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Log in first: this server needs its access token."}), 401
+    return redirect("/login?next=" + _quote(request.full_path.rstrip("?")))
+
+
+def _quote(text):
+    from urllib.parse import quote
+    return quote(text, safe="")
+
+
+def _login_response(target):
+    response = redirect(_safe_next(target))
+    response.set_cookie(TOKEN_COOKIE, _session_value(app.config["TOKEN"]), max_age=30 * 24 * 3600,
+                        httponly=True, samesite="Strict", secure=request.is_secure)
+    return response
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    token = app.config.get("TOKEN")
+    target = request.values.get("next") or "/"
+    if not token:
+        return redirect(_safe_next(target))
+    error = None
+    if request.method == "POST":
+        given = (request.form.get("token") or "").strip()
+        if given and hmac.compare_digest(given.encode(), token.encode()):
+            return _login_response(target)
+        time.sleep(1)  # slow down guessing
+        error = "That's not the token."
+    return render_template("login.html", next=_safe_next(target), error=error), 401 if error else 200
+
+
+@app.post("/logout")
+def logout():
+    response = redirect("/login")
+    response.delete_cookie(TOKEN_COOKIE)
+    return response
+
+
 @app.errorhandler(400)
 @app.errorhandler(404)
 @app.errorhandler(413)
@@ -611,7 +682,18 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="Interface to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--output-dir", default="output", help="Directory for output files")
+    parser.add_argument("--token", default=None,
+                        help="Ask for this access token (default: AUDIOBAKED_TOKEN). Prefer the variable: "
+                             "a flag shows up in the process list.")
     args = parser.parse_args()
+    if args.token is not None:
+        app.config["TOKEN"] = args.token.strip() or None
+    if app.config["TOKEN"] and len(app.config["TOKEN"]) < 12:
+        print("⚠️  The access token is short and easy to guess; use 12+ random characters, e.g.\n"
+              "   python -c \"import secrets; print(secrets.token_urlsafe(18))\"")
+    if not app.config["TOKEN"] and args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"⚠️  Listening on {args.host} with no access token: anyone who can reach this port can use it. "
+              "Set AUDIOBAKED_TOKEN to require one.")
 
     app.config["OUTPUT_DIR"] = os.path.abspath(args.output_dir)
     os.makedirs(app.config["OUTPUT_DIR"], exist_ok=True)
@@ -619,7 +701,8 @@ def main():
     if restored:
         print(f"Restored {restored} job(s) from {os.path.join(app.config['OUTPUT_DIR'], JOBS_FILE)}")
     ensure_worker()
-    print(f"🍃 AudioBaked web UI on http://{args.host}:{args.port}  (outputs: {app.config['OUTPUT_DIR']})")
+    print(f"🍃 AudioBaked web UI on http://{args.host}:{args.port}  (outputs: {app.config['OUTPUT_DIR']})"
+          + ("  🔒 token required" if app.config["TOKEN"] else ""))
     app.run(host=args.host, port=args.port, threaded=True)
 
 

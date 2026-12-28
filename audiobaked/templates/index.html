@@ -57,6 +57,7 @@
   .indent { margin-left: 24px; width: calc(100% - 24px) !important; }
   .actions { display: flex; justify-content: flex-end; margin-top: 16px; }
   .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 14px; cursor: pointer; }
   .top a, .job-head a { color: var(--accent); text-decoration: none; font-size: 14px; }
   .progress { display: flex; gap: 4px; margin: 8px 0 2px; }
   .progress span { flex: 1; font-size: 12px; padding: 3px 6px; border-radius: 4px; text-align: center; color: var(--muted); border: 1px solid var(--line, #e5ded3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -72,7 +73,7 @@
 </head>
 <body>
 <main>
-  <div class="top"><h1>🍃 AudioBaked</h1><a href="/edit">✏️ Transcript editor</a></div>
+  <div class="top"><h1>🍃 AudioBaked</h1><span><a href="/edit">✏️ Transcript editor</a>{% if has_token %} · <form method="post" action="/logout" style="display:inline"><button type="submit" class="linkish">Log out</button></form>{% endif %}</span></div>
   <p class="sub">Drop audio or video, or paste links. Get speaker-labelled transcripts, subtitles and an optional AI analysis.</p>
 
   <form class="panel" id="form">
@@ -167,6 +168,13 @@
 </main>
 
 <script>
+// The login cookie expired or the token changed: go and log in again.
+const _fetch = window.fetch;
+window.fetch = async (...args) => {
+  const res = await _fetch(...args);
+  if (res.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname);
+  return res;
+};
 const $ = (sel) => document.querySelector(sel);
 const drop = $("#drop"), input = $("#file-input"), picked = $("#picked"), errorBox = $("#error");
 let files = [];

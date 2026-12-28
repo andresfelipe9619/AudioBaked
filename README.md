@@ -45,6 +45,7 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **📜 Live logs:** A running job shows its progress messages as they happen; finished jobs keep them under *Log*.
 - **✏️ Transcript editor:** Fix words, move a line to the right speaker, delete noise and name the speakers while listening to the audio. Saving rewrites the `.txt`, `.srt` and `.vtt`.
 - **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file.
+- **🔒 Access token:** Set `AUDIOBAKED_TOKEN` to share it on your network: the page asks for the token once, and scripts send it as a Bearer header.
 - **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
 
 ### Transcription (`main.py`)
@@ -171,6 +172,7 @@ docker run --rm --env-file .env -v "$PWD:/data" -v audiobaked-models:/models aud
 
 - Settings come from `.env` (`--env-file .env`, or `env_file` in `docker-compose.yml`). Without a `.env`, remove `--env-file`.
 - The image is CPU-only by default, which keeps it smaller. For an NVIDIA GPU, build with `--build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124` and run with `--gpus all` (needs the NVIDIA Container Toolkit).
+- To open the web UI to other devices, set `AUDIOBAKED_TOKEN` in `.env` first (see [Sharing the web UI](#-sharing-the-web-ui)), then change the port line in `docker-compose.yml` to `"7860:7860"`.
 - On a Mac, Docker can't use the Apple GPU: `transcribe_mlx.py` must run natively.
 - The image includes NLTK's sentence data, so with the models already in the `models` volume it runs with no network at all. Building behind an HTTP proxy: add `--build-arg NLTK_ALLOW_PROXIED_URLOPEN=1`.
 - Browser cookies (`--cookies-from-browser`) don't work inside the container. Export a `cookies.txt` and pass `--cookies cookies.txt` instead.
@@ -246,6 +248,7 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_LANGUAGE`             | `main.py`             | Default for `--language`. Unset = auto-detect.                          |
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
+| `AUDIOBAKED_TOKEN`                | `webui.py`            | Access token the web UI and its API ask for (default: none, no login). See [Sharing the web UI](#-sharing-the-web-ui). |
 | `AUDIOBAKED_LISTEN_COPY`          | `webui.py`            | `0` = don't keep a `<name>_listen.m4a` for the editor's player (default: keep it). |
 | `AUDIOBAKED_DOUBT_SCORE`          | `webui.py`            | The editor flags words with a WhisperX score below this (default `0.5`). |
 | `AUDIOBAKED_FIXES_FILE`           | `webui.py`            | Where the editor's *Remember* saves fixes (default: `transcript_fixes.json` in the folder the server runs from). |
@@ -551,6 +554,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 | `--host`       | Interface to bind. Use `0.0.0.0` to reach it from other devices.         | `127.0.0.1` |
 | `--port`       | Port to listen on.                                                       | `7860`      |
 | `--output-dir` | Where results go. One subfolder per input.                               | `output`    |
+| `--token`      | Ask for this access token. Prefer `AUDIOBAKED_TOKEN`: a flag shows in the process list. | `AUDIOBAKED_TOKEN` |
 
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
@@ -578,7 +582,25 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
   - Web UI jobs keep a small `<name>_listen.m4a` for the player (`AUDIOBAKED_LISTEN_COPY=0` to turn this off). For recordings made with the CLI, it plays `<name>.mp3` (`--extract-audio`), `<name>_clean.wav`, or a `--listen-copy`, if any.
 - Upload limit: 2 GB per request (`AUDIOBAKED_MAX_UPLOAD_MB` to change).
 
-> ⚠️ The web UI has no login. Keep the default `127.0.0.1` unless you trust everyone on your network.
+### 🔒 Sharing the web UI
+
+By default the web UI has no login and only listens on `127.0.0.1`. To use it from other devices, give it an access token and listen on all interfaces:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(18))"   # make a token
+```
+
+```bash
+AUDIOBAKED_TOKEN=paste-the-token python webui.py --host 0.0.0.0
+```
+
+- The page asks for the token once, then keeps you logged in for 30 days with a cookie (HttpOnly, SameSite=Strict, and it holds a value derived from the token, not the token). *Log out* is at the top of the page.
+- Scripts send it as a header: `curl -H "Authorization: Bearer $AUDIOBAKED_TOKEN" http://host:7860/api/jobs`.
+- A wrong token waits a second before answering, to slow down guessing. Use a long random token; the server warns about one under 12 characters, and about `--host 0.0.0.0` with no token.
+- The token isn't encrypted on the way. On a network you don't trust, put the server behind HTTPS (a reverse proxy such as Caddy or nginx); the cookie is then marked Secure.
+- Changing the token logs everyone out.
+
+> ⚠️ Without a token, anyone who can reach the port can use the web UI. Keep the default `127.0.0.1` unless you set one.
 
 ---
 
@@ -690,7 +712,7 @@ AudioBaked/
 │   ├── ask.py               # Ask questions across all transcripts (search + cited answers)
 │   ├── speakers.py          # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
 │   ├── webui.py             # Local drag-and-drop web UI on top of main.py (Flask)
-│   ├── templates/           # The web UI page (index.html) and the transcript editor (editor.html)
+│   ├── templates/           # The web UI page (index.html), the transcript editor (editor.html) and login.html
 │   ├── editor.py            # Transcript editor backend: edits -> .txt/.srt/.vtt/speakers.json
 │   ├── watch.py             # --watch: process new recordings in a folder
 │   ├── prompts/             # Analysis presets (general, meeting, client-call, interview, podcast, lecture, reel)
@@ -729,10 +751,9 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Password or token for the web UI:** an `AUDIOBAKED_TOKEN` that the page and the API ask for. First, because sharing the web UI is one step away: the Docker image listens on `0.0.0.0`, and only the compose file's `127.0.0.1` port mapping keeps it private.
-2. [ ] **Speaker stats:** talk time per person, turns and longest monologue, from `_segments.json`, in a `<name>_speakers.csv`, the analysis prompt and the editor.
-3. [ ] **Ask one recording:** an *Ask* box in the editor, with answers whose sources jump to the right moment in the audio.
-4. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
+1. [ ] **Speaker stats:** talk time per person, turns and longest monologue, from `_segments.json`, in a `<name>_speakers.csv`, the analysis prompt and the editor.
+2. [ ] **Ask one recording:** an *Ask* box in the editor, with answers whose sources jump to the right moment in the audio.
+3. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
@@ -794,6 +815,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] End-to-end smoke test (`tests/e2e`, `ci/e2e.yml`).
 - [x] Cancel a job from the web UI.
 - [x] Step progress bar in the web UI.
+- [x] Access token for the web UI (`AUDIOBAKED_TOKEN`).
 
 </details>
 

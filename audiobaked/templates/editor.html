@@ -112,6 +112,13 @@
 
 {% if name %}
 <script>
+// The login cookie expired or the token changed: go and log in again.
+const _fetch = window.fetch;
+window.fetch = async (...args) => {
+  const res = await _fetch(...args);
+  if (res.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname);
+  return res;
+};
 const NAME = {{ name | tojson }};
 const $ = (s) => document.querySelector(s);
 const audio = $("#audio"), status = $("#status"), saveBtn = $("#save");
