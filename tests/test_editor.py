@@ -41,7 +41,8 @@ def test_load(tmp_path):
     (d / "call_listen.m4a").write_bytes(b"x")
     data = editor.load(str(d))
     assert data["labels"] == ["SPEAKER_00", "SPEAKER_01"] and data["names"] == {"SPEAKER_00": "Ana"}
-    assert data["segments"][0] == {"start": 0.0, "end": 2.0, "speaker": "SPEAKER_00", "text": "Hola a todos."}
+    assert data["segments"][0] == {"start": 0.0, "end": 2.0, "speaker": "SPEAKER_00", "text": "Hola a todos.",
+                                   "words": None}
     assert data["audio"] == "call_listen.m4a" and data["karaoke"] is True
 
 
@@ -161,3 +162,34 @@ def test_split_with_respelled_word_still_cuts_at_words(tmp_path):
     segs = saved_segments(d)
     assert (segs[0]["end"], segs[1]["start"]) == (0.5, 0.6)
     assert segs[0]["words"] and segs[1]["words"] == []  # changed piece: evenly timed
+
+
+def test_word_scores(tmp_path, monkeypatch):
+    seg = {"text": "Hola a todos.", "words": [{"word": "Hola", "start": 0.0, "score": 0.9},
+                                              {"word": "a", "start": 0.6, "score": 0.0012},
+                                              {"word": "todos.", "start": 0.8}]}
+    assert editor.word_scores(seg) == [[0.0, 0.9], [0.6, 0.001], [0.8, None]]
+    assert editor.word_scores(dict(seg, text="Hola a todos ellos.")) is None  # edited: no longer lines up
+    assert editor.word_scores({"text": "x", "words": [{"word": "x", "start": 0, "probability": 0.2}]}) == [[0, 0.2]]
+    assert editor.word_scores({"text": "x", "words": [{"word": "x", "start": 0}]}) is None
+    d = make_recording(tmp_path)
+    data = editor.load(str(d))
+    assert data["segments"][0]["words"] is None and data["segments"][1]["words"] is None  # fixture has no scores
+    assert data["doubt_score"] == 0.5
+    monkeypatch.setenv("AUDIOBAKED_DOUBT_SCORE", "0.3")
+    assert editor.doubt_score() == 0.3
+    monkeypatch.setenv("AUDIOBAKED_DOUBT_SCORE", "lots")
+    assert editor.doubt_score() == 0.5
+
+
+def test_scores_survive_a_split(tmp_path):
+    d = make_recording(tmp_path)
+    segs = saved_segments(d)
+    for w, score in zip(segs[0]["words"], (0.9, 0.1, 0.8)):
+        w["score"] = score
+    (d / "call_segments.json").write_text(json.dumps(segs))
+    editor.save(str(d), [{"text": "Hola a", "src": [0]}, {"text": "todos.", "src": [0]},
+                         {"text": "Buenas tardes.", "src": [1]}, {"text": "eh", "src": [2]}], {})
+    data = editor.load(str(d))
+    assert data["segments"][0]["words"] == [[0.0, 0.9], [0.6, 0.1]]
+    assert data["segments"][1]["words"] == [[0.8, 0.8]]

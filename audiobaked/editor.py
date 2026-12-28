@@ -24,6 +24,28 @@ from audiobaked import subtitles as subtitles_lib
 LISTEN_SUFFIXES = ("_listen.m4a", ".mp3", "_clean.wav")  # playable copies, best first
 SPEAKER_RE = re.compile(r"^SPEAKER_(\d{2,3}|UNKNOWN)$")
 MAX_TEXT = 2000
+DOUBT_SCORE = 0.5  # words WhisperX aligned with a lower score are flagged in the editor
+
+
+def doubt_score():
+    try:
+        return min(max(float(os.getenv("AUDIOBAKED_DOUBT_SCORE", DOUBT_SCORE)), 0.0), 1.0)
+    except ValueError:
+        return DOUBT_SCORE
+
+
+def word_scores(seg):
+    """[[start, score], ...] for each word of the line's text, or None when the saved words don't
+    line up with the text (edited lines, transcripts without alignment). The score is WhisperX's
+    alignment score (mlx-whisper's probability), 0-1; None for a word without one."""
+    words, tokens = seg.get("words") or [], _tokens(seg.get("text"))
+    if not words or len(words) != len(tokens):
+        return None
+    out = []
+    for w in words:
+        score = w.get("score", w.get("probability"))
+        out.append([w.get("start"), round(float(score), 3) if isinstance(score, (int, float)) else None])
+    return out if any(score is not None for _, score in out) else None
 
 
 def recording_dir(output_dir, name):
@@ -73,7 +95,8 @@ def load(directory):
     return {
         "name": os.path.basename(directory),
         "segments": [{"start": s["start"], "end": s["end"], "speaker": s.get("speaker") or "SPEAKER_UNKNOWN",
-                      "text": str(s.get("text", "")).strip()} for s in segments],
+                      "text": str(s.get("text", "")).strip(), "words": word_scores(s)} for s in segments],
+        "doubt_score": doubt_score(),
         "labels": labels,
         "names": _names(directory),
         "audio": audio_file(directory),
