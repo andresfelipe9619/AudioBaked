@@ -7,10 +7,10 @@
 <style>
   :root {
     --bg: #faf7f2; --panel: #ffffff; --ink: #2b2520; --muted: #7a6f66; --line: #e8e1d8;
-    --accent: #c8632b; --accent-ink: #ffffff; --ok: #2f7d4f; --bad: #b3362d; --now: #fbeee4;
+    --accent: #c8632b; --accent-ink: #ffffff; --ok: #2f7d4f; --bad: #b3362d; --now: #fbeee4; --warn: #b7791f; --warn-bg: #fdf3dc;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #1b1815; --panel: #24201c; --ink: #f1ebe4; --muted: #a99d92; --line: #3a332d; --accent: #e07a3f; --now: #3a2a1f; }
+    :root { --bg: #1b1815; --panel: #24201c; --ink: #f1ebe4; --muted: #a99d92; --line: #3a332d; --accent: #e07a3f; --now: #3a2a1f; --warn: #d69e2e; --warn-bg: #3b2f17; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
@@ -44,10 +44,16 @@
   .find input[type=checkbox] { width: auto; }
   button.plain { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 6px 12px; }
   button.plain:disabled { opacity: .5; cursor: default; }
-  mark { background: none; }
+  .doubts { grid-column: 3; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: -4px; font-size: 13px; }
+  .doubts .hint { font-size: 12px; }
+  .doubts button { border: 1px dashed var(--warn); background: var(--warn-bg); color: var(--ink); border-radius: 6px; padding: 1px 7px; font-size: 13px; }
+  .doubts button:disabled { cursor: default; }
+  .seg.doubt-now { outline: 2px solid var(--warn); outline-offset: 2px; }
+  #doubtbar { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+  #doubtbar select { width: auto; padding: 3px 6px; }
   .hint { color: var(--muted); font-size: 13px; }
   ul.recs { padding-left: 20px; }
-  @media (max-width: 640px) { .seg { grid-template-columns: 1fr; gap: 4px; } }
+  @media (max-width: 640px) { .seg { grid-template-columns: 1fr; gap: 4px; } .doubts { grid-column: auto; margin-top: 0; } }
 </style>
 </head>
 <body>
@@ -68,6 +74,13 @@
     <div class="bar">
       <audio id="audio" controls preload="metadata" hidden></audio>
       <span id="noaudio" class="hint" hidden>No audio kept for this recording, so there is nothing to play. New jobs in the web UI keep a small copy.</span>
+      <span id="doubtbar" hidden>
+        <button class="plain" id="next-doubt" type="button" title="Jump to the next line with a doubtful word">⚠ <span id="doubt-count"></span> · Next</button>
+        <label>Flag below
+          <select id="doubt-level" aria-label="Flag words with a score below">
+            <option value="0.3">0.3</option><option value="0.5">0.5</option><option value="0.7">0.7</option>
+          </select></label>
+      </span>
       <button class="primary" id="save" disabled>Save</button>
       <span id="status" role="status">Loading…</span>
     </div>
@@ -91,7 +104,7 @@
     </div>
 
     <div class="panel">
-      <p class="hint" style="margin-top:0">Click a time to play from there. Edit a line to fix it; clear it to delete it. <b>Enter</b> (or ✂) splits a line at the cursor; <b>Backspace</b> at the start of a line (or ⤒) joins it to the line above. Saving rewrites the transcript and subtitles; an edited line keeps its start and end, but its words are timed evenly. Analysis, translations and burned videos are not redone: delete one and run again to remake it. Ctrl/⌘+S saves.</p>
+      <p class="hint" style="margin-top:0">Click a time to play from there. Edit a line to fix it; clear it to delete it. <b>Enter</b> (or ✂) splits a line at the cursor; <b>Backspace</b> at the start of a line (or ⤒) joins it to the line above. Saving rewrites the transcript and subtitles; an edited line keeps its start and end, but its words are timed evenly. Words marked ⚠ were hard to hear (a low WhisperX score): click one to listen from just before it. Analysis, translations and burned videos are not redone: delete one and run again to remake it. Ctrl/⌘+S saves.</p>
       <div id="segments"></div>
     </div>
   {% endif %}
@@ -106,7 +119,10 @@ let data = null, lines = [], rows = [], dirty = false, current = -1;
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
-  Object.assign(node, props);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.includes("-")) node.setAttribute(k, v);  // aria-*, data-*: not properties
+    else node[k] = v;
+  }
   for (const c of children) if (c != null) node.append(c);
   return node;
 }
@@ -158,19 +174,28 @@ function renderLines(focus) {
     const tools = el("div", { className: "tools" },
       el("button", { type: "button", textContent: "✂", title: "Split at the cursor (Enter)", "aria-label": `Split line ${i + 1} at the cursor`, onclick: () => split(i, text.selectionStart) }),
       el("button", { type: "button", textContent: "⤒", title: "Join with the line above (Backspace at the start)", "aria-label": `Join line ${i + 1} with the line above`, disabled: i === 0, onclick: () => join(i) }));
-    const node = el("div", { className: "seg" }, time, speaker, text, tools);
+    const doubts = el("div", { className: "doubts" });
+    const node = el("div", { className: "seg" }, time, speaker, text, tools, doubts);
     node.classList.toggle("changed", isChanged(line));
-    const changed = () => { line.text = text.value; line.speaker = speaker.value; node.classList.toggle("changed", isChanged(line)); markDirty(); countMatches(); };
+    const row = { node, speaker, text, line, doubts };
+    fillDoubts(row);
+    const changed = () => {
+      const edited = line.text !== text.value;
+      line.text = text.value; line.speaker = speaker.value;
+      if (edited && line.words) { line.words = null; fillDoubts(row); countDoubts(); }  // scores no longer match the words
+      node.classList.toggle("changed", isChanged(line)); markDirty(); countMatches();
+    };
     text.addEventListener("input", changed);
     speaker.addEventListener("change", changed);
     text.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); split(i, text.selectionStart); }
       else if (e.key === "Backspace" && i > 0 && text.selectionStart === 0 && text.selectionEnd === 0) { e.preventDefault(); join(i); }
     });
-    return { node, speaker, text, line };
+    return row;
   });
   $("#segments").replaceChildren(...rows.map((r) => r.node));
   current = -1;
+  countDoubts();
   if (focus) {
     const t = rows[focus.row].text;
     t.focus();
@@ -178,12 +203,53 @@ function renderLines(focus) {
   }
 }
 
+// Doubtful words: WhisperX's alignment score per word, kept while the line's words are unchanged.
+const doubtLevel = $("#doubt-level");
+let doubtAt = -1;
+function doubtful(line) {
+  if (!line.words) return [];
+  const level = parseFloat(doubtLevel.value);
+  const tokens = line.text.trim().split(/\s+/);
+  return line.words.map(([start, score], k) => ({ word: tokens[k], start, score })).filter((w) => w.score != null && w.score < level);
+}
+function fillDoubts(row) {
+  const list = doubtful(row.line);
+  row.doubts.hidden = !list.length;
+  row.doubts.replaceChildren(...(list.length ? [el("span", { className: "hint", textContent: "⚠ hard to hear:" })] : []),
+    ...list.map((w) => el("button", { type: "button", textContent: w.word, disabled: !data.audio || w.start == null,
+      title: `Score ${w.score.toFixed(2)}${data.audio ? ": click to listen" : ""}`, "aria-label": `Listen to “${w.word}” (score ${w.score.toFixed(2)})`,
+      onclick: () => { audio.currentTime = Math.max(0, w.start - 0.6); audio.play(); } })));
+}
+function countDoubts() {
+  const n = lines.reduce((sum, l) => sum + doubtful(l).length, 0);
+  $("#doubtbar").hidden = !lines.some((l) => l.words);
+  $("#doubt-count").textContent = `${n} doubtful word${n === 1 ? "" : "s"}`;
+  $("#next-doubt").disabled = !n;
+}
+doubtLevel.addEventListener("change", () => { rows.forEach(fillDoubts); countDoubts(); });
+$("#next-doubt").addEventListener("click", () => {
+  const n = rows.length;
+  for (let k = 1; k <= n; k++) {
+    const i = (doubtAt + k) % n;
+    if (doubtful(rows[i].line).length) {
+      if (doubtAt >= 0 && rows[doubtAt]) rows[doubtAt].node.classList.remove("doubt-now");
+      doubtAt = i;
+      rows[i].node.classList.add("doubt-now");
+      rows[i].node.scrollIntoView({ block: "center", behavior: "smooth" });
+      rows[i].doubts.querySelector("button")?.focus({ preventScroll: true });
+      return;
+    }
+  }
+});
+
 function split(i, at) {
   const line = lines[i];
   const before = line.text.slice(0, at).trim(), after = line.text.slice(at).trim();
   if (!before || !after) { setStatus("Put the cursor between two words to split the line."); return; }
   const cut = line.start + (line.end - line.start) * before.length / (before.length + after.length);  // shown only; the server times it
-  lines.splice(i, 1, { ...line, text: before, end: cut, orig: null }, { ...line, text: after, start: cut, orig: null });
+  const n = before.split(/\s+/).length, words = line.words;  // keep each half's word scores
+  lines.splice(i, 1, { ...line, text: before, end: cut, orig: null, words: words && words.slice(0, n) },
+    { ...line, text: after, start: cut, orig: null, words: words && words.slice(n) });
   renderLines({ row: i + 1, at: 0 });
   markDirty();
 }
@@ -196,7 +262,8 @@ function join(i) {
   }
   const at = a.text.trimEnd().length + (a.text.trim() ? 1 : 0);
   const src = sameSrc(a, b) ? a.src : [...a.src, ...b.src];
-  lines.splice(i - 1, 2, { ...a, src, text: [a.text.trim(), b.text.trim()].filter(Boolean).join(" "), end: b.end, orig: null });
+  const words = a.words && b.words ? [...a.words, ...b.words] : null;
+  lines.splice(i - 1, 2, { ...a, src, words, text: [a.text.trim(), b.text.trim()].filter(Boolean).join(" "), end: b.end, orig: null });
   renderLines({ row: i - 1, at });
   markDirty();
 }
@@ -222,7 +289,11 @@ $("#find").addEventListener("submit", async (e) => {
   if (!re) return;
   const repl = replaceText.value.trim();
   let n = 0;
-  for (const l of lines) l.text = l.text.replace(re, () => { n++; return repl; }).replace(/\s+/g, " ");
+  for (const l of lines) {
+    const before = l.text;
+    l.text = l.text.replace(re, () => { n++; return repl; }).replace(/\s+/g, " ");
+    if (l.text !== before) l.words = null;
+  }
   renderLines();
   markDirty();
   let note = "";
@@ -242,7 +313,13 @@ async function load() {
   const res = await fetch(`/api/recordings/${encodeURIComponent(NAME)}/transcript`);
   data = await res.json();
   if (!res.ok) { setStatus(data.error || "Could not load", "bad"); return; }
-  lines = data.segments.map((seg, i) => ({ src: [i], start: seg.start, end: seg.end, text: seg.text, speaker: seg.speaker, orig: { text: seg.text, speaker: seg.speaker } }));
+  lines = data.segments.map((seg, i) => ({ src: [i], start: seg.start, end: seg.end, text: seg.text, speaker: seg.speaker, words: seg.words, orig: { text: seg.text, speaker: seg.speaker } }));
+  if (!doubtLevel.dataset.set) {
+    doubtLevel.dataset.set = "1";
+    const level = String(data.doubt_score);
+    if (![...doubtLevel.options].some((o) => o.value === level)) doubtLevel.append(el("option", { value: level, textContent: level }));
+    doubtLevel.value = level;
+  }
   if (data.audio) { audio.src = `/api/recordings/${encodeURIComponent(NAME)}/audio`; audio.hidden = false; }
   else $("#noaudio").hidden = false;
   render();
