@@ -729,11 +729,13 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-All done for now: pick the next ones from the lists below.
+1. [ ] **Password or token for the web UI:** an `AUDIOBAKED_TOKEN` that the page and the API ask for. First, because sharing the web UI is one step away: the Docker image listens on `0.0.0.0`, and only the compose file's `127.0.0.1` port mapping keeps it private.
+2. [ ] **Speaker stats:** talk time per person, turns and longest monologue, from `_segments.json`, in a `<name>_speakers.csv`, the analysis prompt and the editor.
+3. [ ] **Ask one recording:** an *Ask* box in the editor, with answers whose sources jump to the right moment in the audio.
+4. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
-- [ ] **Speaker stats:** talk time per person, turns and longest monologue, in the analysis and the web UI.
 
 ### 🎙️ Transcription
 - [ ] **Mixed languages:** better handling of recordings that switch between Spanish and English mid-conversation.
@@ -742,16 +744,14 @@ All done for now: pick the next ones from the lists below.
 
 ### 📤 Exports & sharing
 - [ ] **Meeting minutes as DOCX/PDF:** summary, decisions and action items in a document you can send.
-- [ ] **Send results somewhere:** a webhook, email or Slack message when a job finishes (handy with `--watch`).
+- [ ] **Send results by email:** the minutes or analysis by email when a job finishes.
 - [ ] **Audiograms:** a waveform video with captions for podcast clips without video.
 - [ ] **Notion / Google Docs export** of transcripts and analyses.
 
 ### 🔎 Ask your recordings
 - [ ] **Semantic search:** optional embeddings, so questions match passages that use different words.
-- [ ] **Ask one recording:** an *Ask* box in the editor, with answers that jump to the right moment in the audio.
 
 ### 🛡️ Web UI for a team
-- [ ] **Password or token:** simple protection for `--host 0.0.0.0` on a shared network.
 - [ ] **Two workers on a big GPU:** run more than one job at a time when memory allows.
 
 <details>
