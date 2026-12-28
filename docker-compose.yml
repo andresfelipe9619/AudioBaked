@@ -4,7 +4,7 @@ services:
     build: .
     image: audiobaked
     ports:
-      - "127.0.0.1:7860:7860"   # the web UI has no login: keep it on this machine
+      - "127.0.0.1:7860:7860"   # this machine only. To share it, set AUDIOBAKED_TOKEN in .env, then use "7860:7860"
     env_file:
       - path: .env
         required: false

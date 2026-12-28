@@ -31,6 +31,7 @@ def app(tmp_path, monkeypatch):
 
     monkeypatch.setattr(webui, "_pipeline", SimpleNamespace(process_file=process_file, process_url=process_url))
     monkeypatch.setitem(webui.app.config, "OUTPUT_DIR", str(tmp_path / "out"))
+    monkeypatch.setitem(webui.app.config, "TOKEN", None)  # even if AUDIOBAKED_TOKEN is set here
     with webui._jobs_lock:
         webui._jobs.clear()
     return webui.app.test_client(), seen
@@ -309,3 +310,49 @@ def test_editor_fixes_route(app, tmp_path, monkeypatch):
     assert json.loads((tmp_path / "fixes.json").read_text())[0]["why"] == "editor: call"
     assert client.post("/api/recordings/call/fixes", json={"find": ""}).status_code == 400
     assert client.post("/api/recordings/nope/fixes", json={"find": "a"}).status_code == 404
+
+
+def test_token_required(app, monkeypatch):
+    client, _ = app
+    monkeypatch.setitem(webui.app.config, "TOKEN", "s3cret-token-xyz")
+    monkeypatch.setattr(webui.time, "sleep", lambda s: None)
+
+    r = client.get("/edit/call?x=1")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/login?next=%2Fedit%2Fcall%3Fx%3D1")
+    r = client.get("/api/jobs")
+    assert r.status_code == 401 and "Log in" in r.get_json()["error"]
+    assert client.post("/api/jobs", data={"urls": "https://a.b"}).status_code == 401
+    assert "Access token" in client.get("/login").get_data(as_text=True)
+
+    r = client.post("/login", data={"token": "wrong", "next": "/edit"})
+    assert r.status_code == 401 and "not the token" in r.get_data(as_text=True)
+    assert client.get("/api/jobs").status_code == 401
+
+    # API clients: a Bearer header.
+    assert client.get("/api/jobs", headers={"Authorization": "Bearer s3cret-token-xyz"}).status_code == 200
+    assert client.get("/api/jobs", headers={"Authorization": "Bearer s3cret"}).status_code == 401
+
+    # Browsers: log in once, then the cookie (which doesn't contain the token) does it.
+    r = client.post("/login", data={"token": "s3cret-token-xyz", "next": "//evil.example/x"})
+    assert r.status_code == 302 and r.headers["Location"] == "/"
+    cookie = r.headers["Set-Cookie"]
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and "s3cret-token-xyz" not in cookie
+    assert client.get("/api/jobs").status_code == 200
+    assert "Log out" in client.get("/").get_data(as_text=True)
+
+    client.post("/logout")
+    assert client.get("/api/jobs").status_code == 401
+
+
+def test_no_token_means_open(app, monkeypatch):
+    client, _ = app
+    monkeypatch.setitem(webui.app.config, "TOKEN", None)
+    assert client.get("/api/jobs").status_code == 200
+    assert "Log out" not in client.get("/").get_data(as_text=True)
+    assert client.get("/login?next=/edit").headers["Location"] == "/edit"
+
+
+def test_safe_next():
+    for bad in ("//evil.example", "https://evil.example", "/\\evil", "", None):
+        assert webui._safe_next(bad) == "/"
+    assert webui._safe_next("/edit/call?x=1") == "/edit/call?x=1"

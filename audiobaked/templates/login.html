@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · AudioBaked</title>
+<style>
+  :root { --bg: #faf7f2; --panel: #ffffff; --ink: #2b2520; --muted: #7a6f66; --line: #e8e1d8; --accent: #c8632b; --accent-ink: #ffffff; --bad: #b3362d; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1815; --panel: #24201c; --ink: #f1ebe4; --muted: #a99d92; --line: #3a332d; --accent: #e07a3f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  form { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; width: min(360px, calc(100vw - 32px)); display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 22px; }
+  p { margin: 0; color: var(--muted); font-size: 14px; }
+  label { font-size: 13px; color: var(--muted); }
+  input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  button { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 9px 18px; font: inherit; font-weight: 600; cursor: pointer; }
+  .error { color: var(--bad); }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>🍃 AudioBaked</h1>
+  <p>This server asks for an access token. Ask whoever runs it, or look for <code>AUDIOBAKED_TOKEN</code> where it was started.</p>
+  <div>
+    <label for="token">Access token</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" required autofocus
+           {% if error %}aria-invalid="true" aria-describedby="error"{% endif %}>
+  </div>
+  {% if error %}<p class="error" id="error" role="alert">{{ error }}</p>{% endif %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <button type="submit">Log in</button>
+</form>
+</body>
+</html>
