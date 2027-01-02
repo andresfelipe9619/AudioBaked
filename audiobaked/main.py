@@ -13,6 +13,7 @@ from openai import OpenAI
 
 from audiobaked import __version__
 from audiobaked import actions as actions_lib
+from audiobaked import audiogram as audiogram_lib
 from audiobaked import audio as audio_lib
 from audiobaked import analysis as analysis_lib
 from audiobaked import costs as costs_lib
@@ -351,7 +352,7 @@ def make_clips(video_path, paths, execution_dir, args):
     if not needs_segments(paths, "Clips"):
         return None
     if not video_path or not has_video(video_path):
-        console.print("⚠️ [yellow]Clips need a video input. Skipping clips.[/yellow]")
+        console.print("⚠️ [yellow]Clips need a video input. Skipping clips (for audio, try --audiogram best).[/yellow]")
         return None
     if not OPENAI_API_KEY:
         console.print("⚠️ [bold yellow]OPENAI_API_KEY not set. Skipping clips.[/bold yellow]")
@@ -384,6 +385,98 @@ def make_clips(video_path, paths, execution_dir, args):
         json.dump({"clips": clips}, f, ensure_ascii=False, indent=2)
     console.print(f"💾 [bold green]{len(clips)} clip(s) saved to:[/bold green] {paths['clips_dir']}")
     return clips
+
+
+def audiogram_needs_ai(paths, args):
+    """True when --audiogram best has no earlier <name>_clips.json to reuse."""
+    return str(getattr(args, "audiogram", None) or "").strip().lower() == "best" and not (
+        paths and os.path.isfile(paths["clips"]))
+
+
+def audiogram_audio(video_path, paths, execution_dir, basename):
+    """The recording's audio: the input, else a copy a run left in the folder."""
+    for path in (video_path, paths["listen"], paths["clean_audio"], os.path.join(execution_dir, basename + ".mp3")):
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def make_audiograms(video_path, paths, execution_dir, basename, args):
+    if not needs_segments(paths, "Audiograms"):
+        return None
+    spec = audiogram_lib.parse_spec(args.audiogram)
+    shape = getattr(args, "audiogram_shape", None) or "square"
+    done = load_json_file(paths["audiograms"]) or {}
+    if (not getattr(args, "force", False) and done.get("spec") == str(args.audiogram) and done.get("shape") == shape
+            and all(os.path.isfile(os.path.join(execution_dir, a.get("file", ""))) for a in done.get("audiograms", []))):
+        skipped(paths["audiograms"])
+        return done["audiograms"]
+    audio = audiogram_audio(video_path, paths, execution_dir, basename)
+    if not audio:
+        console.print("⚠️ [yellow]Audiograms need the recording's audio: run again on the file (or URL).[/yellow]")
+        return None
+    segments = subtitles_lib.load_segments(paths["segments"])
+    mapping = speaker_mapping(execution_dir)
+
+    def pick():
+        if not OPENAI_API_KEY:
+            console.print("⚠️ [bold yellow]OPENAI_API_KEY not set: --audiogram best needs it "
+                          "(or give times, like --audiogram 1:20-2:05).[/bold yellow]")
+            return []
+        model = getattr(args, "analysis_model", None) or analysis_lib.default_model()
+        count = getattr(args, "clips", 0) or 3
+        console.print(f"✂️ [bold cyan]Picking the {count} best moment(s) for audiograms ({model})...[/bold cyan]")
+        return reels_lib.pick_clips(segments, get_client(), model, count, getattr(args, "clip_min", 20),
+                                    getattr(args, "clip_max", 60), getattr(args, "chunk_chars", None), mapping,
+                                    log=lambda msg: console.print(f"   [dim]{msg}[/dim]"))
+
+    saved = (load_json_file(paths["clips"]) or {}).get("clips") if spec == "best" else None
+    total = reels_lib.duration(segments)
+    moments = audiogram_lib.moments(spec, segments, total, pick, saved)
+    if not moments:
+        console.print("⚠️ [yellow]No moments for audiograms.[/yellow]")
+        return []
+    if spec == "all" and total > audiogram_lib.MAX_SECONDS:
+        console.print(f"⚠️ [yellow]The whole recording is {reels_lib.fmt_ts(total)} long: the audiogram will take "
+                      "a while (pick a part with --audiogram START-END).[/yellow]")
+
+    if not getattr(args, "subtitle_style", None) and not os.getenv("AUDIOBAKED_SUBTITLE_STYLE"):
+        args = argparse.Namespace(**dict(vars(args), subtitle_style="vertical"))  # big, bold, one idea per line
+    style = audiogram_lib.style_for(subtitle_style(args), shape, getattr(args, "max_line_chars", None))
+    cues = styled_cues(paths, execution_dir, argparse.Namespace(**dict(vars(args), max_line_chars=style["max_chars"])),
+                       style)
+    source = load_json_file(os.path.join(execution_dir, "source.json")) or {}
+    default_title = str(source.get("title") or basename) if isinstance(source, dict) else basename
+    os.makedirs(paths["audiograms_dir"], exist_ok=True)
+    for old in done.get("audiograms", []) if isinstance(done.get("audiograms"), list) else []:
+        old_path = os.path.join(execution_dir, str(old.get("file", "")))
+        # Only files an earlier --audiogram run listed, inside its folder: nothing else is touched.
+        if os.path.dirname(os.path.abspath(old_path)) == os.path.abspath(paths["audiograms_dir"]) and os.path.isfile(old_path):
+            os.remove(old_path)
+    made = []
+    for i, m in enumerate(moments, 1):
+        title = m["title"] or default_title
+        name = f"audiogram_{i:02}_{reels_lib.slug(m['title'] or '') if m['title'] else shape}.mp4"
+        out = os.path.join(paths["audiograms_dir"], name)
+        console.print(f"   🎬 Audiogram {reels_lib.fmt_ts(m['start'])}–{reels_lib.fmt_ts(m['end'])} {title}")
+        audiogram_lib.render(audio, m["start"], m["end"], cues, style, out, shape, title,
+                             getattr(args, "audiogram_image", None),
+                             getattr(args, "audiogram_color", None) or audiogram_lib.DEFAULT_BACKGROUND,
+                             karaoke=bool(getattr(args, "karaoke", False)), labels=style["labels"])
+        made.append({"start": m["start"], "end": m["end"], "title": title,
+                     "file": os.path.join(os.path.basename(paths["audiograms_dir"]), name)})
+    with open(paths["audiograms"], "w", encoding="utf-8") as f:
+        json.dump({"spec": str(args.audiogram), "shape": shape, "audiograms": made}, f, ensure_ascii=False, indent=2)
+    console.print(f"💾 [bold green]{len(made)} audiogram(s) saved to:[/bold green] {paths['audiograms_dir']}")
+    return made
+
+
+def load_json_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def burn_subtitles(video_path, srt_path, output_dir=None):
@@ -510,6 +603,8 @@ def output_paths(execution_dir, basename):
         "chapters": path("_chapters.txt"),
         "clips": path("_clips.json"),
         "clips_dir": path("_clips"),
+        "audiograms": path("_audiograms.json"),
+        "audiograms_dir": path("_audiograms"),
         "video": path("_subtitled.mp4"),
         "analysis": path("_analysis.md"),
         "actions": path("_actions.json"),
@@ -546,9 +641,10 @@ def pending_ai_steps(paths, args, video_path=None):
         if langs:
             steps.append("translate")
     checks = [("analysis", args.analyze, "analysis"), ("action_items", getattr(args, "action_items", False), "actions"),
-              ("chapters", getattr(args, "chapters", False), "chapters"), ("clips", wants_clips(args), "clips")]
+              ("chapters", getattr(args, "chapters", False), "chapters"), ("clips", wants_clips(args), "clips"),
+              ("clips", audiogram_needs_ai(paths, args), "audiograms")]
     for step, wanted, key in checks:
-        if wanted and not (paths and already_done(paths[key], args)):
+        if wanted and not (paths and already_done(paths[key], args)) and step not in steps:
             steps.append(step)
     return steps, langs
 
@@ -595,6 +691,8 @@ def finish(execution_dir, basename, transcript, args, video_path=None):
     steps, langs = pending_ai_steps(paths, args, video_path)
     if not ai_budget(transcript, steps, langs, args):
         args = argparse.Namespace(**dict(vars(args), **AI_FLAGS))
+        if audiogram_needs_ai(paths, args):
+            args.audiogram = None  # "best" asks the AI; explicit times still run
     try:
         return _finish(paths, execution_dir, basename, transcript, args, video_path)
     finally:
@@ -627,6 +725,8 @@ def _finish(paths, execution_dir, basename, transcript, args, video_path):
             skipped(paths["clips"])
         else:
             make_clips(video_path, paths, execution_dir, args)
+    if getattr(args, "audiogram", None):
+        make_audiograms(video_path, paths, execution_dir, basename, args)
 
     if args.analyze:
         if already_done(paths["analysis"], args):
@@ -733,7 +833,8 @@ def process_url(url, args):
         basename = os.path.basename(previous)
         paths = output_paths(previous, basename)
         burn_pending = (wants_burn(args) and not os.path.isfile(paths["video"])) or (
-            wants_clips(args) and not os.path.isfile(paths["clips"]))
+            wants_clips(args) and not os.path.isfile(paths["clips"])) or (
+            getattr(args, "audiogram", None) and not audiogram_audio(None, paths, previous, basename))
         if os.path.isfile(paths["txt"]) and os.path.isfile(paths["srt"]) and not burn_pending:
             console.print(f"⏭️  [dim]Already transcribed:[/dim] {url} → {previous} [dim](no download needed)[/dim]")
             fill_missing_subtitles(paths, previous, args)
@@ -850,6 +951,14 @@ def main():
     reels.add_argument("--clip-max", type=int, default=60, metavar="SEC", help="Longest clip (default 60)")
     reels.add_argument("--clip-vertical", action="store_true",
                        help="Crop clips to 9:16 (1080x1920) for Reels/Shorts/TikTok; uses the vertical style")
+    reels.add_argument("--audiogram", metavar="WHAT",
+                       help="Captioned waveform videos into <name>_audiograms/: 'best' (the AI picks --clips N "
+                            "moments, default 3), 'all', or times like '1:20-2:05,5:00-5:30'")
+    reels.add_argument("--audiogram-shape", choices=list(audiogram_lib.SHAPES), default="square",
+                       help="square 1080x1080 (default), vertical 1080x1920, or wide 1920x1080")
+    reels.add_argument("--audiogram-image", metavar="FILE", help="Background picture (e.g. the podcast cover)")
+    reels.add_argument("--audiogram-color", metavar="#RRGGBB",
+                       help=f"Background colour without an image (default {audiogram_lib.DEFAULT_BACKGROUND})")
     vocab = parser.add_argument_group("Vocabulary hints (names, jargon, spelling)")
     vocab.add_argument("--initial-prompt", metavar="TEXT",
                        help="Text that primes Whisper with your names and terms (env: WHISPER_INITIAL_PROMPT)")
@@ -928,6 +1037,14 @@ def main():
         parser.error("--burn-language must be one of the --translate languages")
     if not 0 <= args.clips <= 20:
         parser.error("--clips must be between 0 and 20")
+    if args.audiogram:
+        try:
+            audiogram_lib.parse_spec(args.audiogram)
+            audiogram_lib.hex_color(args.audiogram_color or audiogram_lib.DEFAULT_BACKGROUND)
+        except ValueError as e:
+            parser.error(str(e))
+        if args.audiogram_image and not os.path.isfile(args.audiogram_image):
+            parser.error(f"--audiogram-image: file not found: {args.audiogram_image}")
     if not 5 <= args.clip_min <= args.clip_max <= 600:
         parser.error("--clip-min/--clip-max: need 5 <= min <= max <= 600 seconds")
     if args.font_size is not None and not 8 <= args.font_size <= 300:

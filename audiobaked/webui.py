@@ -146,14 +146,15 @@ _last_log_save = [0.0]
 def planned_stages(kind, options):
     """The progress steps a job with these options goes through."""
     ai = (options.get("analyze") or options.get("action_items") or options.get("guess_speaker_names")
-          or options.get("translate") or options.get("chapters") or options.get("clips"))
+          or options.get("translate") or options.get("chapters") or options.get("clips")
+          or options.get("audiogram") == "best")
     wanted = {
         "download": kind == "url",
         "transcribe": True,
         "align": True,
         "speakers": bool(os.getenv("HF_TOKEN")),
         "ai": bool(ai) and bool(os.getenv("OPENAI_API_KEY")),
-        "video": bool(options.get("burn") or options.get("clips")),
+        "video": bool(options.get("burn") or options.get("clips") or options.get("audiogram")),
     }
     return [key for key, _, _ in STAGES if wanted[key]]
 
@@ -257,6 +258,8 @@ def build_args(options, output_dir):
         translate=options.get("translate"),
         chapters=options.get("chapters", False),
         minutes=options.get("minutes", False),
+        audiogram=options.get("audiogram"),
+        audiogram_shape=options.get("audiogram_shape") or "square",
         clips=options.get("clips", 0),
         clip_vertical=options.get("clip_vertical", False),
         clean_audio="light" if options.get("clean_audio") else None,
@@ -407,8 +410,16 @@ def _parse_options(form):
     clips = (form.get("clips") or "").strip()
     if clips and not (clips.isdigit() and 0 <= int(clips) <= 10):
         abort(400, f"Clips must be a number from 0 to 10, not {clips!r}")
+    audiogram = (form.get("audiogram") or "").strip().lower() or None
+    if audiogram not in (None, "best", "all"):
+        abort(400, "Audiogram must be best or all.")
+    shape = (form.get("audiogram_shape") or "square").strip().lower()
+    if shape not in ("square", "vertical", "wide"):
+        abort(400, f"Unknown audiogram shape: {shape}")
     truthy = ("1", "true", "on", "yes")
     return {
+        "audiogram": audiogram,
+        "audiogram_shape": shape,
         "subtitle_style": subtitle_style,
         "translate": ",".join(langs) or None,
         "chapters": form.get("chapters", "").lower() in truthy,

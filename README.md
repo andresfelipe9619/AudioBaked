@@ -74,6 +74,7 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **🌍 Translation:** `--translate en` (or `en,pt-BR,fr`) writes `<name>.<lang>.srt`, `.vtt` and `.txt` with the original timings and speaker names. `--burn-language en` burns the translation into the video.
 - **📑 YouTube chapters:** `--chapters` writes `<name>_chapters.txt` (`0:00 Intro`, `2:15 Pricing`, …), ready to paste into a description. Times are checked against the video and follow YouTube's rules (first at 0:00, at least 10 s apart).
 - **✂️ Highlight clips:** `--clips 3` has the AI pick the 3 best self-contained moments (20–60 s by default) and cuts them into `<name>_clips/` with burned-in subtitles, starting and ending on sentence boundaries. `--clip-vertical` crops them to 9:16 for Reels, Shorts and TikTok.
+- **🌊 Audiograms:** for audio without video (podcasts, voice notes, calls), `--audiogram best` makes short videos with the moving waveform, a title and the subtitles, square, 9:16 or 16:9, optionally over your cover art. Or give the moments yourself (`--audiogram 12:30-13:15`), or use `all`.
 
 ### Analysis
 - **🧠 AI analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini` by default, any model with `--analysis-model`) and saves the answer as `<name>_analysis.md`. What the analysis contains depends on the instructions you pick.
@@ -334,6 +335,10 @@ python main.py [FILE_OR_URL ...] [options]
 | `--clips`                | Cut the N best moments into `<name>_clips/` with burned-in subtitles. Needs a video and `OPENAI_API_KEY`. | `0`  |
 | `--clip-min` / `--clip-max` | Clip length bounds, in seconds.                                                                | `20` / `60` |
 | `--clip-vertical`        | Crop clips to 9:16 (1080×1920) and use the `vertical` style.                                      | Off        |
+| `--audiogram WHAT`       | Captioned waveform videos into `<name>_audiograms/`: `best` (the AI picks `--clips N` moments, default 3; reuses an earlier `<name>_clips.json`), `all`, or times like `1:20-2:05,5:00-5:30`. | — |
+| `--audiogram-shape`      | `square` (1080×1080), `vertical` (1080×1920) or `wide` (1920×1080).                               | `square`   |
+| `--audiogram-image FILE` | Background picture, such as the podcast cover (darkened so the text stays readable).             | —          |
+| `--audiogram-color`      | Background colour without an image.                                                              | `#1F1D1A`  |
 | `--export-only`          | Only write the transcript and subtitle files; never render video.                                 | Off        |
 | `--analyze`              | Send the transcript to the AI model and save `<name>_analysis.md`.                                | Off        |
 | `--analyze-transcript`   | Analyze an existing `.txt` transcript instead of transcribing. The report is saved next to it.    | —          |
@@ -448,6 +453,15 @@ python main.py team_sync.mp4 --language es --analyze --preset meeting --action-i
 
 Labels are in Spanish when `--language es` is set or the analysis is in Spanish, otherwise English. Run it again after editing the transcript or renaming speakers, and the minutes are rebuilt, without transcribing again.
 
+**Audiograms for a podcast episode:**
+
+```bash
+python main.py episode.mp3 --audiogram best --clips 3 --audiogram-shape vertical --audiogram-image cover.jpg --karaoke
+python main.py episode.mp3 --audiogram 12:30-13:15                  # the moment you choose
+```
+
+Each audiogram has the title at the top (the AI's hook title for `best`, otherwise the episode's title or the file name), the waveform in the middle, the subtitles below and a thin progress bar along the bottom. The waveform and the karaoke highlight use the subtitle style's highlight colour (`--highlight-color`). Subtitles use the `vertical` style (big, uppercase) unless you pick another with `--subtitle-style`. Running again with the same `--audiogram` and shape skips the work; change either, or add `--force`, to make new ones. A transcript made earlier is reused. For a URL, the audio is downloaded again only if the folder has no copy of it.
+
 **Karaoke captions for a vertical reel:**
 
 ```bash
@@ -526,6 +540,7 @@ AudioBaked checks the input's output folder before each step and skips the ones 
 | Burn-in | `<name>_subtitled.mp4` | For a URL, the video is downloaded again only if this is missing. To try another style, add `--force` or delete it. |
 | Chapters | `<name>_chapters.txt` | |
 | Clips | `<name>_clips.json` | For a URL, the video is downloaded again only if this is missing. |
+| Audiograms | `<name>_audiograms.json` | Only when it was made with the same `--audiogram` and `--audiogram-shape`. |
 | Analysis | `<name>_analysis.md` | |
 | Action items | `<name>_actions.json` | |
 | Minutes | never skipped | Cheap, and rebuilt from the latest analysis, action items and names. |
@@ -552,6 +567,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `<name>.<lang>.srt` / `.vtt` / `.txt` | `--translate` — one set per language. |
 | `<name>_chapters.txt`      | `--chapters` — YouTube chapters.                |
 | `<name>_clips/` + `<name>_clips.json` | `--clips` — the clip videos, and each clip's time, title and reason. |
+| `<name>_audiograms/` + `<name>_audiograms.json` | `--audiogram` — the waveform videos, and each one's time and title. |
 | `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
 | `<name>_speakers.csv`      | Speakers were labelled (`HF_TOKEN`) — talk time, share, turns, longest turn, words per minute. |
 | `<name>.mp3`               | `--extract-audio`                               |
@@ -759,6 +775,7 @@ AudioBaked/
 │   ├── subtitles.py         # Readable .srt/.vtt cues, karaoke and styled .ass from word timings
 │   ├── translate.py         # AI translation of timed segments (keeps timings and speakers)
 │   ├── reels.py             # YouTube chapters and highlight clips (AI picks, ffmpeg cuts)
+│   ├── audiogram.py         # Captioned waveform videos for audio without video
 │   ├── analysis.py          # Transcript analysis, with chunking for long transcripts
 │   ├── actions.py           # Action items as JSON/CSV (task, owner, due, priority)
 │   ├── costs.py             # Token/cost estimates, --max-cost, usage report
@@ -808,8 +825,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 
 ### ⏭️ Next up
 
-1. [ ] **Audiograms:** `--audiogram` makes a captioned waveform video from an audio-only recording or a clip (square or 9:16), for sharing podcast moments where there is no video.
-2. [ ] **Voice library:** remember the voices you've named (pyannote embeddings, kept in `voices.json` on your machine) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`), with a confidence cut-off and the editor to correct mistakes.
+1. [ ] **Voice library:** remember the voices you've named (pyannote embeddings, kept in `voices.json` on your machine) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`), with a confidence cut-off and the editor to correct mistakes.
 
 ### 🎙️ Transcription
 - [ ] **Mixed languages:** better handling of recordings that switch between Spanish and English mid-conversation.
@@ -872,6 +888,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Ask one recording: whole-recording answers, and an *Ask* box in the editor that plays each citation.
 - [x] Notify when a job finishes (`AUDIOBAKED_WEBHOOK_URL`, Slack-compatible).
 - [x] Meeting minutes as DOCX (`--minutes`, web UI checkbox).
+- [x] Audiograms (`--audiogram best|all|START-END`, square, 9:16 or 16:9, web UI).
 
 </details>
 
