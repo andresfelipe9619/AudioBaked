@@ -4,6 +4,7 @@ import contextlib
 import json
 import subprocess
 import gc
+import time
 
 from rich.console import Console
 from dotenv import load_dotenv
@@ -15,6 +16,7 @@ from audiobaked import actions as actions_lib
 from audiobaked import audio as audio_lib
 from audiobaked import analysis as analysis_lib
 from audiobaked import costs as costs_lib
+from audiobaked import notify as notify_lib
 from audiobaked import reels as reels_lib
 from audiobaked import translate as translate_lib
 from audiobaked import watch as watch_lib
@@ -744,6 +746,39 @@ def process_url(url, args):
     return execution_dir
 
 
+def process_input(item, args):
+    if is_url(item):
+        return process_url(item, args)
+    if os.path.isfile(item):
+        return process_file(item, args)
+    raise FileNotFoundError(f"File not found: {item}")
+
+
+def notified(run, source, args):
+    """run() (which returns the execution dir), then tell args.notify's webhook how it went."""
+    if not args.notify:
+        return run()
+    started = time.time()
+    try:
+        execution_dir = run()
+    except Exception as e:
+        name = source if is_url(source) else os.path.splitext(os.path.basename(source))[0]
+        _notify(args.notify, notify_lib.payload(name, "failed", source=source, error=str(e) or e.__class__.__name__,
+                                                seconds=time.time() - started))
+        raise
+    name = os.path.basename(execution_dir)
+    files = sorted(f for f in os.listdir(execution_dir)
+                   if not f.startswith(".") and os.path.isfile(os.path.join(execution_dir, f)))
+    _notify(args.notify, notify_lib.payload(name, "done", source=source, files=files, seconds=time.time() - started,
+                                            summary=notify_lib.analysis_summary(execution_dir, name)))
+    return execution_dir
+
+
+def _notify(url, body):
+    problem = notify_lib.send(url, body)
+    console.print(f"⚠️ [yellow]Webhook failed:[/yellow] {problem}" if problem else "🔔 Webhook sent.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="🍃 AudioBaked: Transcribe, burn, and analyze audio & video files or URLs.")
 
@@ -822,6 +857,9 @@ def main():
     watch.add_argument("--watch-recursive", action="store_true", help="Also watch DIR's subfolders")
     watch.add_argument("--watch-existing", action="store_true",
                        help="On the first run on DIR, also process the files already there")
+    parser.add_argument("--notify", default=None, metavar="URL",
+                        help="POST each finished recording to this webhook, Slack-compatible "
+                             "(default: AUDIOBAKED_WEBHOOK_URL)")
     parser.add_argument("--preset", default=None,
                         help="Analysis prompt preset: " + ", ".join(analysis_lib.list_presets())
                              + " (default: OPENAI_SYSTEM_PROMPT, else AUDIOBAKED_PRESET, else general)")
@@ -850,6 +888,11 @@ def main():
         analysis_lib.resolve_system_prompt(args.preset, args.prompt_file)
     except (ValueError, OSError) as e:
         parser.error(str(e))
+
+    try:
+        args.notify = notify_lib.webhook_url(args.notify)
+    except ValueError as e:
+        parser.error(f"--notify: {e}")
 
     for name in ("num_speakers", "min_speakers", "max_speakers"):
         if getattr(args, name) is not None and getattr(args, name) < 1:
@@ -919,7 +962,7 @@ def main():
             console.rule(os.path.basename(path))
             name = watch_lib.output_name(path, args.watch) if args.watch_recursive else None
             with watch_lib.named(path, name) as source:
-                process_file(source, args)
+                notified(lambda: process_file(source, args), path, args)
 
         watch_lib.Watcher(args.watch, args.output_dir, process, recursive=args.watch_recursive,
                           existing=args.watch_existing,
@@ -937,12 +980,7 @@ def main():
         if len(inputs) > 1:
             console.rule(f"[bold]{i}/{len(inputs)}[/bold] {item}")
         try:
-            if is_url(item):
-                process_url(item, args)
-            elif os.path.isfile(item):
-                process_file(item, args)
-            else:
-                raise FileNotFoundError(f"File not found: {item}")
+            notified(lambda: process_input(item, args), item, args)
         except Exception as e:  # keep going with the rest of the batch
             failures.append((item, str(e)))
             console.print(f"❌ [red]Failed:[/red] {item}\n   {e}")
