@@ -34,6 +34,14 @@
   .seg button.time:disabled { color: var(--muted); cursor: default; }
   .seg textarea { resize: vertical; min-height: 2.2em; line-height: 1.45; field-sizing: content; }
   .seg.changed textarea { border-color: var(--accent); }
+  table.stats { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+  table.stats th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 2px 10px 4px 0; }
+  table.stats td { padding: 3px 10px 3px 0; white-space: nowrap; }
+  table.stats td.share { width: 40%; }
+  .share-bar { display: flex; align-items: center; gap: 8px; }
+  .share-bar span { display: block; height: 8px; border-radius: 4px; background: var(--accent); min-width: 2px; }
+  table.stats button { border: 0; background: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer; }
+  table.stats button:disabled { color: var(--ink); cursor: default; }
   .tools { display: flex; gap: 2px; }
   .tools button { border: 1px solid transparent; background: none; color: var(--muted); border-radius: 6px; padding: 4px 6px; line-height: 1; }
   .tools button:hover:not(:disabled) { border-color: var(--line); color: var(--ink); }
@@ -89,6 +97,13 @@
       <strong>Speakers</strong>
       <p class="hint" style="margin:2px 0 10px">Names replace the labels in the .txt, .srt and .vtt files. Leave one empty to keep the label.</p>
       <div class="names" id="names"></div>
+      <div id="stats" hidden>
+        <p class="hint" style="margin:14px 0 6px"><strong style="color:var(--ink)">Talk time</strong> · as last saved</p>
+        <table class="stats">
+          <thead><tr><th scope="col">Speaker</th><th scope="col">Share</th><th scope="col">Time</th><th scope="col">Turns</th><th scope="col">Longest turn</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="panel">
@@ -153,12 +168,30 @@ function speakerOptions(select, value) {
   select.replaceChildren(...data.labels.map((l) => el("option", { value: l, textContent: labelName(l) || l, title: l, selected: l === value })));
 }
 
+function fmtDur(sec) { return fmt(Math.round(sec)); }
+
+function renderStats() {
+  const stats = data.stats || [];
+  $("#stats").hidden = !stats.length;
+  $("#stats tbody").replaceChildren(...stats.map((e) => {
+    const name = labelName(e.label) || e.label;
+    const bar = el("div", { className: "share-bar" }, el("span", { style: `width:${Math.max(e.share_percent, 1)}%` }), `${e.share_percent}%`);
+    const longest = el("button", { type: "button", textContent: `${fmtDur(e.longest_turn_seconds)} at ${fmt(e.longest_turn_start)}`,
+      title: data.audio ? "Play this turn" : "", disabled: !data.audio,
+      onclick: () => { audio.currentTime = e.longest_turn_start; audio.play(); } });
+    return el("tr", {}, el("td", { textContent: name, title: e.label }), el("td", { className: "share" }, bar),
+      el("td", { textContent: fmtDur(e.talk_seconds) }), el("td", { textContent: e.turns }), el("td", {}, longest));
+  }));
+}
+
 function render() {
+  renderStats();
   $("#names").replaceChildren(...data.labels.map((label) => {
     const input = el("input", { type: "text", value: data.names[label] || "", placeholder: label, maxLength: 60 });
     input.addEventListener("input", () => {
       data.names[label] = input.value;
       rows.forEach((r) => speakerOptions(r.speaker, r.speaker.value));
+      renderStats();
       markDirty();
     });
     return el("div", {}, el("label", { textContent: label }), input);

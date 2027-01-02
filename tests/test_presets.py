@@ -93,3 +93,43 @@ def test_package_data_and_version(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         main.main()
     assert capsys.readouterr().out.strip() == f"audiobaked {audiobaked.__version__}"
+
+
+def test_main_analysis_gets_speaker_stats(monkeypatch, tmp_path):
+    import json
+    from audiobaked import main
+    sent = []
+
+    def create(model, messages):
+        sent.append(messages[-1]["content"])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="REPORT"))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(main, "OPENAI_API_KEY", "x")
+    monkeypatch.setattr(main, "get_client", lambda: client)
+    (tmp_path / "call_segments.json").write_text(json.dumps([
+        {"start": 0, "end": 30, "text": "hola", "speaker": "SPEAKER_00"},
+        {"start": 30, "end": 40, "text": "sí", "speaker": "SPEAKER_01"}]))
+    (tmp_path / "speakers.json").write_text('{"SPEAKER_00": "Ana"}')
+    opts = argparse.Namespace(preset=None, prompt_file=None, analysis_model="m", chunk_chars=None)
+    main.analyze_transcript("Ana: hola\nSPEAKER_01: sí", "call", str(tmp_path), opts)
+    assert sent[0].startswith("Facts measured from the recording's timings:\nTalk time per speaker:\n- Ana: 75%")
+    assert sent[0].endswith("Analyze this transcript:\n\nAna: hola\nSPEAKER_01: sí")
+
+    sent.clear()
+    (tmp_path / "call_segments.json").unlink()  # e.g. --analyze-transcript on a plain .txt
+    main.analyze_transcript("hola", "call", str(tmp_path), opts)
+    assert sent[0] == "Analyze this transcript:\n\nhola"
+
+
+def test_finish_writes_speaker_stats(monkeypatch, tmp_path):
+    import json
+    from audiobaked import main
+    (tmp_path / "call_segments.json").write_text(json.dumps([
+        {"start": 0, "end": 3, "text": "hola", "speaker": "SPEAKER_00"}]))
+    paths = main.output_paths(str(tmp_path), "call")
+    assert main.write_speaker_stats(paths, str(tmp_path), "call")[0]["share_percent"] == 100.0
+    assert (tmp_path / "call_speakers.csv").is_file()
+    (tmp_path / "call_segments.json").write_text(json.dumps([{"start": 0, "end": 3, "text": "hola", "speaker": None}]))
+    (tmp_path / "call_speakers.csv").unlink()
+    assert main.write_speaker_stats(paths, str(tmp_path), "call") == [] and not (tmp_path / "call_speakers.csv").exists()

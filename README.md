@@ -43,7 +43,7 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **🎛️ Same features as the CLI:** model, language, vocabulary, number of speakers, speaker names (given or guessed), AI analysis with a preset, action items, burned-in and karaoke subtitles with a style, translation, chapters, highlight clips, and *Redo if already done*.
 - **📊 Job list:** Jobs run one at a time in the background; the page shows queued/running/done/failed with elapsed time and errors. The list is saved, so it survives a restart.
 - **📜 Live logs:** A running job shows its progress messages as they happen; finished jobs keep them under *Log*.
-- **✏️ Transcript editor:** Fix words, move a line to the right speaker, delete noise and name the speakers while listening to the audio. Saving rewrites the `.txt`, `.srt` and `.vtt`.
+- **✏️ Transcript editor:** Fix words, move a line to the right speaker, delete noise and name the speakers while listening to the audio, and see each person's talk time. Saving rewrites the `.txt`, `.srt` and `.vtt`.
 - **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file.
 - **🔒 Access token:** Set `AUDIOBAKED_TOKEN` to share it on your network: the page asks for the token once, and scripts send it as a Bearer header.
 - **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
@@ -55,6 +55,7 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **📚 Vocabulary hints:** Get names, brands and jargon spelled right: `--initial-prompt "Reunión con Ana Gómez sobre Supabase"` (or `--initial-prompt-file`, `WHISPER_INITIAL_PROMPT`) primes Whisper, and `--hotwords "Supabase, Next.js"` (or `WHISPER_HOTWORDS`) favours those words while decoding. The web UI has a *Vocabulary* field.
 - **🔢 Speaker count hints:** Tell diarization how many people talk with `--num-speakers 2`, or bound it with `--min-speakers` / `--max-speakers`. This fixes the common "one speaker split in two" or "two speakers merged" mistakes.
 - **🏷️ Speaker names:** Turn `SPEAKER_00` into `Ana` with `--speaker-names "Ana,Luis"` (in order of appearance: the first voice heard is Ana), explicit pairs, a JSON file, or `--guess-speaker-names` to let the AI find names in the conversation ("Hi, I'm Ana", "thanks, Luis"). Names go into the `.txt`, `.srt`, burned-in subtitles and the analysis, and the mapping is saved as `speakers.json`.
+- **📊 Speaker stats:** With speaker labels, every run writes `<name>_speakers.csv`: talk time and share, turns, longest monologue (and when it starts), words and words per minute for each person. `--analyze` gets the same summary, so the report can say who dominated the call. The editor shows it too.
 - **⚡ GPU when available:** Uses CUDA (`float16`) if present, otherwise CPU (`int8`).
 - **⚙️ Model choice:** `--model tiny|base|small|medium|large…` to trade speed for accuracy.
 
@@ -500,6 +501,7 @@ AudioBaked checks the input's output folder before each step and skips the ones 
 | Transcription | `<name>.txt` and `<name>.srt` | For URLs, the earlier folder is found through its `source.json`, and nothing is downloaded. |
 | Missing subtitle formats | — | A `.vtt` or karaoke `.ass` that an older run didn't make is created from `<name>_segments.json`, keeping speaker names. |
 | Speaker names | never skipped | Names are applied to the saved transcript, so you can add them later. |
+| Speaker stats | never skipped | Cheap, and rewritten so new names show up. |
 | Translation | `<name>.<lang>.srt` | One check per language. |
 | Burn-in | `<name>_subtitled.mp4` | For a URL, the video is downloaded again only if this is missing. To try another style, add `--force` or delete it. |
 | Chapters | `<name>_chapters.txt` | |
@@ -530,6 +532,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `<name>_chapters.txt`      | `--chapters` — YouTube chapters.                |
 | `<name>_clips/` + `<name>_clips.json` | `--clips` — the clip videos, and each clip's time, title and reason. |
 | `speakers.json`            | Speaker names were given or guessed — the label → name mapping. |
+| `<name>_speakers.csv`      | Speakers were labelled (`HF_TOKEN`) — talk time, share, turns, longest turn, words per minute. |
 | `<name>.mp3`               | `--extract-audio`                               |
 | `<name>_clean.wav`         | `--clean-audio --keep-clean-audio`              |
 | `<name>_listen.m4a`        | `--listen-copy`, or any web UI job — audio for the transcript editor. |
@@ -576,6 +579,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
   - Fix a line's text, pick its speaker, or clear it to delete it. Name the speakers at the top. *Save* (or Ctrl/⌘+S) rewrites `<name>.txt`, `.srt`, `.vtt` (and the karaoke `.ass`), `_segments.json` and `speakers.json`. Subtitles keep the line length of the first run.
   - An edited line keeps its start and end, but its words are spread evenly over it, so karaoke timing for that line is approximate.
   - **Split and join:** *Enter* (or ✂) splits a line at the cursor, for example where a second speaker starts; pick the new line's speaker. *Backspace* at the start of a line (or ⤒) joins it to the line above. A split is cut at the word timings, so both halves stay in sync as long as the number of words is the same. A line you have just split can only be joined back to its other half until you save.
+  - **Talk time:** under the speaker names, a table of each person's share, time, turns and longest turn (click it to play that turn), as last saved. Saving updates it and `<name>_speakers.csv`.
   - **Hard-to-hear words:** words WhisperX aligned with a low score are listed under their line (⚠ *hard to hear*). Click one to play from just before it; *⚠ N doubtful words · Next* jumps to the next such line. *Flag below* sets the score cut-off (default 0.5, or `AUDIOBAKED_DOUBT_SCORE`). A line's flags go away once you edit its words. They need a `_segments.json` with word scores, so transcripts made before word timings were saved, or with mlx without word timestamps, have none.
   - **Find & replace:** replace a misheard word or name in every line (whole words, any case). Tick *Remember in transcript_fixes.json* to add it to the fixes `clean_transcripts.py` applies, so future transcripts get it too. The file is the server's `transcript_fixes.json` (`AUDIOBAKED_FIXES_FILE` to change).
   - The analysis, translations, chapters, clips and burned video are not redone. Delete the ones you want updated and run `main.py` on the file again: only those are made, from the edited transcript.
@@ -711,6 +715,7 @@ AudioBaked/
 │   ├── costs.py             # Token/cost estimates, --max-cost, usage report
 │   ├── ask.py               # Ask questions across all transcripts (search + cited answers)
 │   ├── speakers.py          # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
+│   ├── speaker_stats.py     # Talk time, turns and longest monologue per speaker
 │   ├── webui.py             # Local drag-and-drop web UI on top of main.py (Flask)
 │   ├── templates/           # The web UI page (index.html), the transcript editor (editor.html) and login.html
 │   ├── editor.py            # Transcript editor backend: edits -> .txt/.srt/.vtt/speakers.json
@@ -739,7 +744,7 @@ AudioBaked/
 - **Processing time:** Larger models are slower but more accurate. `--extract-audio` avoids decoding video during transcription.
 - **Changing settings:** finished steps are skipped, so after changing `--model`, `--language`, speaker hints or `--preset`, add `--force` (or delete that output file) to redo the affected step. See [Re-runs and `--force`](#-re-runs-and---force).
 - **Subtitles for vertical video:** `--max-line-chars 28` to `32` keeps lines inside a 9:16 frame; karaoke captions look best with one or two short lines.
-- **Spreadsheets:** `<name>_actions.csv` is UTF-8 with a BOM, so Excel shows accents correctly when you double-click it.
+- **Spreadsheets:** `<name>_actions.csv` and `<name>_speakers.csv` are UTF-8 with a BOM, so Excel shows accents correctly when you double-click them.
 - **Long transcripts:** A chunked analysis makes one request per chunk plus one or more to combine them. Raise `--chunk-chars` for fewer, larger requests (o4-mini accepts far more than the default), or lower it for more detailed notes.
 - **Windows paths:** Wrap paths with spaces in double quotes.
 - **First run downloads:** WhisperX fetches the Whisper model (Hugging Face), an alignment model per language (PyTorch's servers or Hugging Face) and NLTK's `punkt_tab` sentence data. Behind a company HTTP proxy, recent NLTK refuses that last download; set `NLTK_ALLOW_PROXIED_URLOPEN=1` if you trust the proxy, or run `python -m nltk.downloader punkt_tab` once. The Docker image already includes it.
@@ -751,9 +756,8 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Speaker stats:** talk time per person, turns and longest monologue, from `_segments.json`, in a `<name>_speakers.csv`, the analysis prompt and the editor.
-2. [ ] **Ask one recording:** an *Ask* box in the editor, with answers whose sources jump to the right moment in the audio.
-3. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
+1. [ ] **Ask one recording:** an *Ask* box in the editor, with answers whose sources jump to the right moment in the audio.
+2. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
@@ -816,6 +820,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Cancel a job from the web UI.
 - [x] Step progress bar in the web UI.
 - [x] Access token for the web UI (`AUDIOBAKED_TOKEN`).
+- [x] Speaker stats (`<name>_speakers.csv`, analysis, editor).
 
 </details>
 
