@@ -45,6 +45,7 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **📜 Live logs:** A running job shows its progress messages as they happen; finished jobs keep them under *Log*.
 - **✏️ Transcript editor:** Fix words, move a line to the right speaker, delete noise and name the speakers while listening to the audio, and see each person's talk time. Saving rewrites the `.txt`, `.srt` and `.vtt`.
 - **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file.
+- **🔔 Notifications:** Set `AUDIOBAKED_WEBHOOK_URL` to a Slack (or Discord, n8n, Zapier…) webhook and get a message when each job finishes or fails, with the analysis summary and links. Works for the web UI, `--watch` and normal runs.
 - **🔒 Access token:** Set `AUDIOBAKED_TOKEN` to share it on your network: the page asks for the token once, and scripts send it as a Bearer header.
 - **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
 
@@ -249,6 +250,8 @@ WHISPER_INITIAL_PROMPT="Reunión con ..."
 | `AUDIOBAKED_LANGUAGE`             | `main.py`             | Default for `--language`. Unset = auto-detect.                          |
 | `AUDIOBAKED_COOKIES_FROM_BROWSER` | all three             | Default for `--cookies-from-browser`.                                   |
 | `AUDIOBAKED_MAX_UPLOAD_MB`        | `webui.py`            | Maximum upload size per request (default 2048).                         |
+| `AUDIOBAKED_WEBHOOK_URL`          | `main.py`, `webui.py` | Webhook to tell when each recording finishes or fails (default: none). See [Notifications](#-notifications). |
+| `AUDIOBAKED_PUBLIC_URL`           | `webui.py`            | The address people open the web UI at (e.g. `https://audio.example.com`), so notifications can link to the editor and files. |
 | `AUDIOBAKED_TOKEN`                | `webui.py`            | Access token the web UI and its API ask for (default: none, no login). See [Sharing the web UI](#-sharing-the-web-ui). |
 | `AUDIOBAKED_LISTEN_COPY`          | `webui.py`            | `0` = don't keep a `<name>_listen.m4a` for the editor's player (default: keep it). |
 | `AUDIOBAKED_DOUBT_SCORE`          | `webui.py`            | The editor flags words with a WhisperX score below this (default `0.5`). |
@@ -314,6 +317,7 @@ python main.py [FILE_OR_URL ...] [options]
 | `--watch-interval`       | Seconds between checks for new files.                                                             | `10`       |
 | `--watch-recursive`      | Also watch the folders inside `DIR`.                                                              | Off        |
 | `--watch-existing`       | On the first run on `DIR`, also process the files already in it (by default they are only noted). | Off        |
+| `--notify URL`           | POST each finished or failed recording to this webhook (Slack-compatible). See [Notifications](#-notifications). | `AUDIOBAKED_WEBHOOK_URL` |
 | `--burn`                 | Burn subtitles into a copy of the video. Ignored with `--extract-audio` or `--export-only`.       | Off        |
 | `--karaoke`              | Also write `<name>.ass` with word-by-word highlighting; `--burn` then burns that.                  | Off        |
 | `--max-line-chars`       | Characters per subtitle line (try `32` for vertical 9:16 video).                                  | `42`       |
@@ -490,7 +494,7 @@ When a URL is processed, only the audio is downloaded unless `--burn` or `--clip
 python main.py --watch ~/Documents/Zoom --watch-recursive --language es --analyze --action-items --preset meeting
 ```
 
-It checks every 10 seconds and starts on a file once its size has stopped changing, so recordings still being written are left alone. Stop it with Ctrl+C. What was processed is kept in `<output-dir>/.audiobaked-watch.json`, so a restart picks up where it left off. The first time, files already in the folder are only noted (add `--watch-existing` to process them too). A file that fails is not retried until it changes. With `--watch-recursive`, files in subfolders are named after their folder too (`2024-05-02 Standup/zoom_0.mp4` → `output/2024-05-02 Standup_zoom_0/`), so recordings that share a file name, as Zoom's often do, don't overwrite each other.
+It checks every 10 seconds and starts on a file once its size has stopped changing, so recordings still being written are left alone. Stop it with Ctrl+C. What was processed is kept in `<output-dir>/.audiobaked-watch.json`, so a restart picks up where it left off. The first time, files already in the folder are only noted (add `--watch-existing` to process them too). A file that fails is not retried until it changes. With `--watch-recursive`, files in subfolders are named after their folder too (`2024-05-02 Standup/zoom_0.mp4` → `output/2024-05-02 Standup_zoom_0/`), so recordings that share a file name, as Zoom's often do, don't overwrite each other. Add a webhook ([Notifications](#-notifications)) to hear when each one is ready.
 
 ### 🔁 Re-runs and `--force`
 
@@ -558,6 +562,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
 | `--port`       | Port to listen on.                                                       | `7860`      |
 | `--output-dir` | Where results go. One subfolder per input.                               | `output`    |
 | `--token`      | Ask for this access token. Prefer `AUDIOBAKED_TOKEN`: a flag shows in the process list. | `AUDIOBAKED_TOKEN` |
+| `--notify URL` | POST each finished, failed or cancelled job to this webhook. See [Notifications](#-notifications). | `AUDIOBAKED_WEBHOOK_URL` |
 
 - Uses the same `.env` as `main.py`: `OPENAI_API_KEY` enables the *AI analysis* box (which shows the model from `AUDIOBAKED_ANALYSIS_MODEL`; `OPENAI_BASE_URL` works here too), `HF_TOKEN` enables speaker labels, `AUDIOBAKED_LANGUAGE` pre-fills the language, `AUDIOBAKED_COOKIES_FROM_BROWSER` is used for login-gated links.
 - *Burn subtitles* only applies to video files; audio files just get transcripts.
@@ -606,6 +611,29 @@ AUDIOBAKED_TOKEN=paste-the-token python webui.py --host 0.0.0.0
 - Changing the token logs everyone out.
 
 > ⚠️ Without a token, anyone who can reach the port can use the web UI. Keep the default `127.0.0.1` unless you set one.
+
+### 🔔 Notifications
+
+Set a webhook in `.env` and AudioBaked posts a message each time a recording finishes, fails or is cancelled: from the web UI, `main.py --watch`, and plain `main.py` runs (one message per input).
+
+```bash
+AUDIOBAKED_WEBHOOK_URL=https://hooks.slack.com/services/T000/B000/XXXX
+AUDIOBAKED_PUBLIC_URL=https://audio.example.com   # optional, web UI only: adds links
+```
+
+In Slack it looks like:
+
+> ✅ **client_call** is ready (12 min 4 s)
+> Source: client_call.mp4
+> The client approved the Q3 budget; Ana sends the contract by Friday.
+> Open in the editor · Files: client_call.txt, client_call.srt, client_call_analysis.md, …
+
+- **Slack:** create an *Incoming Webhook* (Slack app → Incoming Webhooks) and paste its URL.
+- **Discord:** use the channel's webhook URL with `/slack` at the end.
+- **Anything else** (n8n, Zapier, Make, Home Assistant, your own server): the body is JSON with `text` and an `audiobaked` object holding `recording`, `status` (`done`, `failed` or `cancelled`), `source`, `files`, `error`, `seconds`, `summary`, `editor_url` and `file_urls`.
+- The summary is the *Summary* section of `<name>_analysis.md`, when `--analyze` ran, cut to 500 characters. The message goes to the webhook's service, so leave the webhook unset for recordings that must not leave your machine.
+- Links appear only with `AUDIOBAKED_PUBLIC_URL`, and, when the web UI has a token, work in a browser where you are logged in.
+- A webhook that fails or is slow never stops the work: the failure is printed (and, in the web UI, added to the job's log). `--notify URL` overrides the variable for one run.
 
 ---
 
@@ -719,6 +747,7 @@ AudioBaked/
 │   ├── ask.py               # Ask questions across all transcripts (search + cited answers)
 │   ├── speakers.py          # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
 │   ├── speaker_stats.py     # Talk time, turns and longest monologue per speaker
+│   ├── notify.py            # Webhook (Slack-compatible) when a recording finishes
 │   ├── webui.py             # Local drag-and-drop web UI on top of main.py (Flask)
 │   ├── templates/           # The web UI page (index.html), the transcript editor (editor.html) and login.html
 │   ├── editor.py            # Transcript editor backend: edits -> .txt/.srt/.vtt/speakers.json
@@ -759,7 +788,8 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
+
+_Empty for now: all three are done. Pick any item below, or choose a new Next up._
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
@@ -824,6 +854,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Access token for the web UI (`AUDIOBAKED_TOKEN`).
 - [x] Speaker stats (`<name>_speakers.csv`, analysis, editor).
 - [x] Ask one recording: whole-recording answers, and an *Ask* box in the editor that plays each citation.
+- [x] Notify when a job finishes (`AUDIOBAKED_WEBHOOK_URL`, Slack-compatible).
 
 </details>
 

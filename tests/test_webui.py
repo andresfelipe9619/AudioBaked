@@ -32,6 +32,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(webui, "_pipeline", SimpleNamespace(process_file=process_file, process_url=process_url))
     monkeypatch.setitem(webui.app.config, "OUTPUT_DIR", str(tmp_path / "out"))
     monkeypatch.setitem(webui.app.config, "TOKEN", None)  # even if AUDIOBAKED_TOKEN is set here
+    monkeypatch.setitem(webui.app.config, "WEBHOOK", None)
     with webui._jobs_lock:
         webui._jobs.clear()
     return webui.app.test_client(), seen
@@ -384,3 +385,24 @@ def test_ask_one_recording(app, tmp_path, monkeypatch):
     assert [(s["n"], s["time"], s["recording"]) for s in data["sources"]] == [(2, 65.0, "call")]  # only what's cited
     assert client.post("/api/ask", json={"question": "x", "recording": "../etc"}).status_code == 404
     assert 'Ask this recording' in client.get("/edit/call").get_data(as_text=True)
+
+
+def test_webhook_when_job_finishes(app, monkeypatch):
+    client, _ = app
+    from audiobaked import notify
+    sent = []
+    monkeypatch.setattr(notify, "send_later", lambda url, body, report=print: sent.append((url, body)))
+    monkeypatch.setitem(webui.app.config, "WEBHOOK", "https://hooks.example/x")
+    monkeypatch.setenv(notify.PUBLIC_URL_ENV, "https://audio.example.com/")
+    r = client.post("/api/jobs", data={"files": (io.BytesIO(b"fake"), "clip.mp4")}, content_type="multipart/form-data")
+    wait_for(client, r.get_json()[0]["id"])
+    r = client.post("/api/jobs", data={"urls": "https://www.instagram.com/reel/x/"})
+    wait_for(client, r.get_json()[0]["id"])
+    deadline = time.time() + 2
+    while len(sent) < 2 and time.time() < deadline:  # notify runs just after the status is set
+        time.sleep(0.02)
+    done, failed = sent[0][1]["audiobaked"], sent[1][1]["audiobaked"]
+    assert sent[0][0] == "https://hooks.example/x"
+    assert done["status"] == "done" and done["recording"] == "clip" and "clip.txt" in done["files"]
+    assert done["file_urls"]["clip.txt"].startswith("https://audio.example.com/api/jobs/")
+    assert failed["status"] == "failed" and failed["error"] == "login required" and not failed["editor_url"]

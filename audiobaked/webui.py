@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 import uuid
 from types import SimpleNamespace
 
@@ -42,6 +43,7 @@ from rich.console import Console
 from audiobaked import analysis
 from audiobaked import clean_transcripts
 from audiobaked import editor
+from audiobaked import notify
 from audiobaked import ask as ask_lib
 from audiobaked import subtitles
 from audiobaked import translate
@@ -74,6 +76,7 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("AUDIOBAKED_MAX_UPLOAD_MB", "2048")) * 1024 * 1024
 app.config["OUTPUT_DIR"] = os.path.abspath("output")
 app.config["TOKEN"] = os.getenv("AUDIOBAKED_TOKEN") or None
+app.config["WEBHOOK"] = None  # set by main() from --notify or AUDIOBAKED_WEBHOOK_URL
 TOKEN_COOKIE = "audiobaked_session"
 OPEN_PATHS = ("/login",)
 
@@ -304,6 +307,32 @@ def run_job(job_id):
         _set(job_id, finished_at=time.time())
         if upload_dir:
             shutil.rmtree(upload_dir, ignore_errors=True)
+        notify_job(job_id)
+
+
+def notify_job(job_id):
+    """POST the finished job to the webhook, if one is set. Links need AUDIOBAKED_PUBLIC_URL."""
+    url = app.config.get("WEBHOOK")
+    with _jobs_lock:
+        job = dict(_jobs.get(job_id) or {})
+    if not url or job.get("status") not in ("done", "failed", "cancelled"):
+        return None
+    execution_dir = job.get("_dir")
+    name = os.path.basename(execution_dir) if execution_dir else (job.get("recording") or job.get("source") or job_id)
+    base, links = notify.public_url(), {}
+    if base:
+        if job.get("recording"):
+            links["editor"] = f"{base}/edit/{urllib.parse.quote(job['recording'])}"
+        links["files"] = {f: f"{base}/api/jobs/{job_id}/files/{urllib.parse.quote(f)}" for f in job.get("files") or []}
+    seconds = job["finished_at"] - job["started_at"] if job.get("started_at") and job.get("finished_at") else None
+    body = notify.payload(name, job["status"], source=job.get("source"), files=job.get("files") or [],
+                          error=job.get("error"), seconds=seconds,
+                          summary=notify.analysis_summary(execution_dir, name) if execution_dir else None, links=links)
+    def report(msg):
+        print(f"{name}: {msg}")
+        if job_id in _jobs:
+            _append_log(job_id, [msg])
+    return notify.send_later(url, body, report=report)
 
 
 def _worker():
@@ -693,7 +722,13 @@ def main():
     parser.add_argument("--token", default=None,
                         help="Ask for this access token (default: AUDIOBAKED_TOKEN). Prefer the variable: "
                              "a flag shows up in the process list.")
+    parser.add_argument("--notify", default=None, metavar="URL",
+                        help="POST each finished job to this webhook, Slack-compatible (default: AUDIOBAKED_WEBHOOK_URL)")
     args = parser.parse_args()
+    try:
+        app.config["WEBHOOK"] = notify.webhook_url(args.notify)
+    except ValueError as e:
+        parser.error(f"--notify: {e}")
     if args.token is not None:
         app.config["TOKEN"] = args.token.strip() or None
     if app.config["TOKEN"] and len(app.config["TOKEN"]) < 12:
@@ -710,7 +745,8 @@ def main():
         print(f"Restored {restored} job(s) from {os.path.join(app.config['OUTPUT_DIR'], JOBS_FILE)}")
     ensure_worker()
     print(f"🍃 AudioBaked web UI on http://{args.host}:{args.port}  (outputs: {app.config['OUTPUT_DIR']})"
-          + ("  🔒 token required" if app.config["TOKEN"] else ""))
+          + ("  🔒 token required" if app.config["TOKEN"] else "")
+          + ("  🔔 webhook on" if app.config["WEBHOOK"] else ""))
     app.run(host=args.host, port=args.port, threaded=True)
 
 
