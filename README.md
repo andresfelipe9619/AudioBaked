@@ -44,7 +44,7 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **📊 Job list:** Jobs run one at a time in the background; the page shows queued/running/done/failed with elapsed time and errors. The list is saved, so it survives a restart.
 - **📜 Live logs:** A running job shows its progress messages as they happen; finished jobs keep them under *Log*.
 - **✏️ Transcript editor:** Fix words, move a line to the right speaker, delete noise and name the speakers while listening to the audio, and see each person's talk time. Saving rewrites the `.txt`, `.srt` and `.vtt`.
-- **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file.
+- **👁️ Preview & download:** Read transcripts, subtitles (`.srt`, `.vtt`), the analysis and action items (`.json`, `.csv`) in the page, or download any output file, such as the Word minutes (*Minutes* checkbox).
 - **🔔 Notifications:** Set `AUDIOBAKED_WEBHOOK_URL` to a Slack (or Discord, n8n, Zapier…) webhook and get a message when each job finishes or fails, with the analysis summary and links. Works for the web UI, `--watch` and normal runs.
 - **🔒 Access token:** Set `AUDIOBAKED_TOKEN` to share it on your network: the page asks for the token once, and scripts send it as a Bearer header.
 - **🧹 No leftovers:** Uploaded files go to a temp folder and are deleted after processing. Outputs land in `--output-dir` as usual.
@@ -79,6 +79,7 @@ It ships a web UI and five command-line tools. From a checkout run them as `pyth
 - **🧠 AI analysis:** `--analyze` sends the transcript to OpenAI (`o4-mini` by default, any model with `--analysis-model`) and saves the answer as `<name>_analysis.md`. What the analysis contains depends on the instructions you pick.
 - **🧾 Prompt presets:** `--preset` picks ready-made instructions: `general` (default), `meeting`, `client-call` (requirements, to-do list, time & budget estimate), `interview`, `podcast`, `lecture`, `reel`. Reports are written in the transcript's language. Use `--prompt-file`, `OPENAI_SYSTEM_PROMPT`, or add your own presets as `.md` files.
 - **☑️ Action items as data:** `--action-items` extracts every commitment (task, owner, due date, priority, notes) into `<name>_actions.json` and `<name>_actions.csv`, ready to import into Notion, Google Sheets, Excel or Trello. Works with or without `--analyze`, and on long transcripts.
+- **📝 Meeting minutes (Word):** `--minutes` puts the analysis, the action items as a table and each person's talk time into `<name>_minutes.docx`, with the title, date, length and attendees at the top. It opens in Word, Google Docs, LibreOffice and Pages. No extra install needed.
 - **🔌 Other providers:** Point `OPENAI_BASE_URL` at any OpenAI-compatible server — a local [Ollama](https://ollama.com) or LM Studio, OpenRouter, Groq… — to analyze with other models, or fully offline.
 - **📚 Long transcripts:** Transcripts longer than one chunk (20,000 characters by default, `--chunk-chars`) are analyzed in parts: the model takes detailed notes on each chunk, then writes one report from all the notes. Those notes are saved as `<name>_analysis_notes.md`.
 - **📄 Analyze existing transcripts:** `--analyze-transcript path/to/file.txt` skips transcription and analyzes a transcript you already have.
@@ -341,6 +342,7 @@ python main.py [FILE_OR_URL ...] [options]
 | `--list-presets`         | Show the available presets and exit.                                                              | —          |
 | `--analysis-model`       | Model used for the analysis (`o4-mini`, `gpt-5-mini`, `llama3.1`, …).                             | `o4-mini`  |
 | `--action-items`         | Extract action items to `<name>_actions.json` and `<name>_actions.csv`. Needs `OPENAI_API_KEY`.    | Off        |
+| `--minutes`              | Write `<name>_minutes.docx` from the analysis, action items and talk time. Best with `--analyze --action-items`; works with `--analyze-transcript` too. | Off |
 | `--chunk-chars`          | Analyze transcripts longer than this many characters in chunks.                                   | `20000`    |
 | `--estimate`             | Print the estimated cost of the AI steps and make no AI request (transcription still runs).       | Off        |
 | `--max-cost`             | Skip an input's AI steps when their estimated cost is over this many USD.                         | —          |
@@ -432,6 +434,20 @@ python main.py --analyze-transcript notes.txt --action-items
 
 In Notion, use *Import → CSV* to turn `<name>_actions.csv` into a task database.
 
+**Minutes to send after the meeting:**
+
+```bash
+python main.py team_sync.mp4 --language es --analyze --preset meeting --action-items --minutes
+```
+
+`team_sync_minutes.docx` has:
+- the title (the video's title for a URL, else the analysis's first heading, else the file name), date, length and attendees;
+- the analysis: summary, decisions and the rest, with its headings, lists and tables;
+- the action-item table, where the analysis had its own action items;
+- talk time per person, when speakers were labelled.
+
+Labels are in Spanish when `--language es` is set or the analysis is in Spanish, otherwise English. Run it again after editing the transcript or renaming speakers, and the minutes are rebuilt, without transcribing again.
+
 **Karaoke captions for a vertical reel:**
 
 ```bash
@@ -512,6 +528,7 @@ AudioBaked checks the input's output folder before each step and skips the ones 
 | Clips | `<name>_clips.json` | For a URL, the video is downloaded again only if this is missing. |
 | Analysis | `<name>_analysis.md` | |
 | Action items | `<name>_actions.json` | |
+| Minutes | never skipped | Cheap, and rebuilt from the latest analysis, action items and names. |
 
 So `python main.py call.mp4` followed by `python main.py call.mp4 --analyze --action-items` transcribes once. Add `--force` to redo everything (for example after changing `--model`, `--language`, the vocabulary or speaker hints), or delete one output file to redo just that step.
 
@@ -544,6 +561,7 @@ Each input gets its own folder, `<output-dir>/<input name>/`, containing:
 | `<name>_analysis.md`       | `--analyze`                                     |
 | `<name>_analysis_notes.md` | `--analyze` on a transcript longer than one chunk — the per-chunk notes. |
 | `<name>_actions.json` / `.csv` | `--action-items` — task, owner, due, priority, notes. |
+| `<name>_minutes.docx`      | `--minutes` — the minutes as a Word document.   |
 | `source.json`              | The input was a URL.                            |
 
 ---
@@ -748,6 +766,7 @@ AudioBaked/
 │   ├── speakers.py          # SPEAKER_00 -> real names (given, from a file, or guessed by the AI)
 │   ├── speaker_stats.py     # Talk time, turns and longest monologue per speaker
 │   ├── notify.py            # Webhook (Slack-compatible) when a recording finishes
+│   ├── minutes.py           # Meeting minutes as a Word document (.docx), no dependencies
 │   ├── webui.py             # Local drag-and-drop web UI on top of main.py (Flask)
 │   ├── templates/           # The web UI page (index.html), the transcript editor (editor.html) and login.html
 │   ├── editor.py            # Transcript editor backend: edits -> .txt/.srt/.vtt/speakers.json
@@ -789,9 +808,8 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 
 ### ⏭️ Next up
 
-1. [ ] **Meeting minutes as DOCX:** `--minutes` turns the analysis, action items and speaker stats into a Word document you can send (title, date, attendees, summary, decisions, an action-item table, talk time). Also a download button in the web UI.
-2. [ ] **Audiograms:** `--audiogram` makes a captioned waveform video from an audio-only recording or a clip (square or 9:16), for sharing podcast moments where there is no video.
-3. [ ] **Voice library:** remember the voices you've named (pyannote embeddings, kept in `voices.json` on your machine) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`), with a confidence cut-off and the editor to correct mistakes.
+1. [ ] **Audiograms:** `--audiogram` makes a captioned waveform video from an audio-only recording or a clip (square or 9:16), for sharing podcast moments where there is no video.
+2. [ ] **Voice library:** remember the voices you've named (pyannote embeddings, kept in `voices.json` on your machine) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`), with a confidence cut-off and the editor to correct mistakes.
 
 ### 🎙️ Transcription
 - [ ] **Mixed languages:** better handling of recordings that switch between Spanish and English mid-conversation.
@@ -853,6 +871,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Speaker stats (`<name>_speakers.csv`, analysis, editor).
 - [x] Ask one recording: whole-recording answers, and an *Ask* box in the editor that plays each citation.
 - [x] Notify when a job finishes (`AUDIOBAKED_WEBHOOK_URL`, Slack-compatible).
+- [x] Meeting minutes as DOCX (`--minutes`, web UI checkbox).
 
 </details>
 

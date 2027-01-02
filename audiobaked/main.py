@@ -16,6 +16,7 @@ from audiobaked import actions as actions_lib
 from audiobaked import audio as audio_lib
 from audiobaked import analysis as analysis_lib
 from audiobaked import costs as costs_lib
+from audiobaked import minutes as minutes_lib
 from audiobaked import notify as notify_lib
 from audiobaked import reels as reels_lib
 from audiobaked import translate as translate_lib
@@ -513,6 +514,7 @@ def output_paths(execution_dir, basename):
         "analysis": path("_analysis.md"),
         "actions": path("_actions.json"),
         "speaker_stats": path("_speakers.csv"),
+        "minutes": path("_minutes.docx"),
     }
 
 
@@ -636,7 +638,19 @@ def _finish(paths, execution_dir, basename, transcript, args, video_path):
             skipped(paths["actions"])
         else:
             extract_action_items(transcript, basename, execution_dir, args)
+    if getattr(args, "minutes", False):
+        write_minutes(paths, execution_dir, basename, args)  # cheap: always rebuilt from the latest files
     return execution_dir
+
+
+def write_minutes(paths, execution_dir, basename, args):
+    path, info = minutes_lib.build(execution_dir, basename, paths["minutes"], getattr(args, "language", None))
+    console.print(f"📝 [green]Minutes saved to:[/green] {path}")
+    missing = [flag for flag, have in (("--analyze", info["analysis"]), ("--action-items", info["actions"] is not None))
+               if not have]
+    if missing:
+        console.print(f"💡 [dim]Add {' and '.join(missing)} for fuller minutes.[/dim]")
+    return path
 
 
 def skipped(path):
@@ -797,6 +811,9 @@ def main():
     parser.add_argument("--analyze", action="store_true", help="Send transcript to OpenAI for analysis")
     parser.add_argument("--action-items", action="store_true",
                         help="Extract action items (task, owner, due date) to <name>_actions.json and .csv")
+    parser.add_argument("--minutes", action="store_true",
+                        help="Write <name>_minutes.docx: the analysis, action items and talk time in a Word document "
+                             "(best with --analyze --action-items)")
     parser.add_argument("--model", default="medium", help="Whisper model size (tiny, base, small, medium, large)")
     parser.add_argument("--language", default=os.getenv("AUDIOBAKED_LANGUAGE"),
                         help="Spoken language code, e.g. en, es, pt (default: auto-detect; env: AUDIOBAKED_LANGUAGE)")
@@ -948,6 +965,8 @@ def main():
             if args.action_items:
                 extract_action_items(transcript_text, basename, output_dir, args)
             report_usage(args)
+        if args.minutes:
+            write_minutes(output_paths(output_dir or ".", basename), output_dir or ".", basename, args)
         return
 
     if args.watch:
