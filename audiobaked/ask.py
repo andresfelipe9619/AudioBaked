@@ -20,6 +20,8 @@ from collections import Counter
 from audiobaked import analysis
 from audiobaked import reels
 PASSAGE_CHARS = 700
+WHOLE_CHARS = 60_000  # one recording up to this size is answered from all of it, not the best passages
+WHOLE_PASSAGE_CHARS = 0  # ...one line per passage, so a citation plays exactly its line
 STOPWORDS = set("""
 a al algo and are as at be but by de del do el en es esa ese eso esta este esto for from fue
 ha han hay he i if in is it la las le les lo los me mi more muy my no not o of on or para
@@ -96,22 +98,22 @@ def _lines(rec):
         return [(None, line.strip()) for line in f if line.strip()]
 
 
-def passages(recordings):
-    """Windows of consecutive lines (~PASSAGE_CHARS), overlapping by one line."""
+def passages(recordings, size_chars=PASSAGE_CHARS, overlap=True):
+    """Windows of consecutive lines (~size_chars), overlapping by one line unless overlap=False."""
     out = []
     for rec in recordings:
         lines = _lines(rec)
         i = 0
         while i < len(lines):
             j, size = i, 0
-            while j < len(lines) and (size < PASSAGE_CHARS or j == i):
+            while j < len(lines) and (size < size_chars or j == i):
                 size += len(lines[j][1]) + 1
                 j += 1
             out.append({"recording": rec["name"], "title": rec["title"], "time": lines[i][0],
                         "text": "\n".join(text for _, text in lines[i:j])})
             if j >= len(lines):
                 break
-            i = j - 1 if j - 1 > i else j
+            i = j - 1 if overlap and j - 1 > i else j
     return out
 
 
@@ -161,16 +163,26 @@ def answer(question, hits, client, model):
     return analysis.chat(client, model, ANSWER_PROMPT, f"Passages:\n\n{sources}\n\nQuestion: {question}")
 
 
+def cited_numbers(text):
+    return {int(n) for n in re.findall(r"\[(\d+)\]", text or "")}
+
+
 def ask(question, output_dir="output", client=None, model=None, top=8, recording=None):
-    """Returns {"answer": str or None, "sources": [passage...], "terms": [...]}."""
+    """Returns {"answer": str or None, "sources": [passage...], "terms": [...], "whole": bool}.
+    With one recording that fits in WHOLE_CHARS and an AI client, the answer reads all of it (in
+    order), so questions like "what did Ana say?" see everything, not only matching words."""
     recordings = find_recordings(output_dir)
     if recording:
         recordings = [r for r in recordings if r["name"] == recording]
     items = passages(recordings)
+    if client and recording and items and sum(len(p["text"]) for p in items) <= WHOLE_CHARS:
+        small = passages(recordings, WHOLE_PASSAGE_CHARS, overlap=False)
+        reply = answer(question, small, client, model)
+        return {"answer": reply, "sources": small, "terms": [], "recordings": len(recordings), "whole": True}
     extra = expand(question, client, model) if client else []
     hits = search(question, items, extra, top)
     reply = answer(question, hits, client, model) if client and hits else None
-    return {"answer": reply, "sources": hits, "terms": extra, "recordings": len(recordings)}
+    return {"answer": reply, "sources": hits, "terms": extra, "recordings": len(recordings), "whole": False}
 
 
 def main():
@@ -199,7 +211,10 @@ def main():
         parser.exit(0, "Nothing in your transcripts matches that question.\n")
     if result["answer"]:
         print(result["answer"] + "\n\nSources:")
+    cited = cited_numbers(result["answer"]) if result.get("whole") else None
     for i, p in enumerate(result["sources"], 1):
+        if cited is not None and i not in cited:
+            continue  # the whole recording was sent: list only the passages the answer cites
         print(f"[{i}] {label(p)}" + (f" — {p['title']}" if p.get("title") else ""))
         if not result["answer"]:
             print("    " + p["text"].replace("\n", "\n    ") + "\n")

@@ -356,3 +356,31 @@ def test_safe_next():
     for bad in ("//evil.example", "https://evil.example", "/\\evil", "", None):
         assert webui._safe_next(bad) == "/"
     assert webui._safe_next("/edit/call?x=1") == "/edit/call?x=1"
+
+
+def test_ask_one_recording(app, tmp_path, monkeypatch):
+    client, _ = app
+    from audiobaked import ask as ask_lib
+    d = tmp_path / "out" / "call"
+    d.mkdir(parents=True)
+    (d / "call.txt").write_text("x", encoding="utf-8")
+    (d / "call_segments.json").write_text(json.dumps([
+        {"start": 0, "end": 5, "text": "hola " * 200, "speaker": "SPEAKER_00"},
+        {"start": 65, "end": 70, "text": "el presupuesto es diez mil", "speaker": "SPEAKER_01"}]))
+    seen = {}
+
+    def fake_ask(question, output_dir, client=None, model=None, recording=None, **kw):
+        seen["recording"] = recording
+        items = ask_lib.passages([r for r in ask_lib.find_recordings(output_dir) if r["name"] == recording])
+        return {"answer": "Diez mil [2].", "sources": items, "terms": [], "recordings": 1, "whole": True}
+
+    monkeypatch.setattr(ask_lib, "ask", fake_ask)
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    import sys
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda api_key: object()))
+    r = client.post("/api/ask", json={"question": "presupuesto?", "recording": "call"})
+    data = r.get_json()
+    assert r.status_code == 200 and seen["recording"] == "call"
+    assert [(s["n"], s["time"], s["recording"]) for s in data["sources"]] == [(2, 65.0, "call")]  # only what's cited
+    assert client.post("/api/ask", json={"question": "x", "recording": "../etc"}).status_code == 404
+    assert 'Ask this recording' in client.get("/edit/call").get_data(as_text=True)

@@ -424,18 +424,25 @@ def ask_recordings():
     question = str(data.get("question") or "").strip()[:500]
     if not question:
         abort(400, "Type a question.")
+    recording = str(data.get("recording") or "").strip() or None
+    if recording:
+        _recording(recording)  # 404 unless it's a recording in the output folder
     client = None
     if os.getenv("OPENAI_API_KEY"):
         from openai import OpenAI
         client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
     try:
-        result = ask_lib.ask(question, app.config["OUTPUT_DIR"], client, analysis.default_model())
+        result = ask_lib.ask(question, app.config["OUTPUT_DIR"], client, analysis.default_model(), recording=recording)
     except Exception as e:  # the AI provider failed: still show the passages
         traceback.print_exc()
-        result = ask_lib.ask(question, app.config["OUTPUT_DIR"])
+        result = ask_lib.ask(question, app.config["OUTPUT_DIR"], recording=recording)
         result["error"] = str(e)
-    result["sources"] = [{"label": ask_lib.label(p), "title": p.get("title"), "text": p["text"]}
-                         for p in result["sources"]]
+    sources = [{"n": i, "label": ask_lib.label(p), "title": p.get("title"), "text": p["text"],
+                "recording": p["recording"], "time": p.get("time")} for i, p in enumerate(result["sources"], 1)]
+    if result.get("whole"):  # all of the recording was sent: return only what the answer cites
+        cited = ask_lib.cited_numbers(result.get("answer"))
+        sources = [p for p in sources if p["n"] in cited]
+    result["sources"] = sources
     return jsonify(result)
 
 
@@ -529,7 +536,8 @@ def _recording(name):
 def edit_page(name=None):
     if name:
         _recording(name)
-    return render_template("editor.html", name=name, recordings=editor.list_recordings(app.config["OUTPUT_DIR"]))
+    return render_template("editor.html", name=name, recordings=editor.list_recordings(app.config["OUTPUT_DIR"]),
+                           has_openai=bool(os.getenv("OPENAI_API_KEY")))
 
 
 @app.get("/api/recordings/<name>/transcript")

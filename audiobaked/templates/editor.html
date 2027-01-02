@@ -13,6 +13,7 @@
     :root { --bg: #1b1815; --panel: #24201c; --ink: #f1ebe4; --muted: #a99d92; --line: #3a332d; --accent: #e07a3f; --now: #3a2a1f; --warn: #d69e2e; --warn-bg: #3b2f17; }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }  /* elements styled display:flex would otherwise ignore it */
   body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
   main { max-width: 960px; margin: 0 auto; padding: 24px 20px 120px; }
   a { color: var(--accent); text-decoration: none; }
@@ -60,6 +61,14 @@
   #doubtbar { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
   #doubtbar select { width: auto; padding: 3px 6px; }
   .hint { color: var(--muted); font-size: 13px; }
+  #answer:empty { display: none; }
+  #answer { margin-top: 12px; }
+  #answer .reply { white-space: pre-wrap; margin: 0 0 10px; }
+  #answer .cite { border: 0; background: var(--now); color: var(--accent); border-radius: 4px; padding: 0 4px; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
+  #answer .cite:disabled { cursor: default; color: var(--muted); }
+  #answer details { margin: 4px 0; font-size: 14px; }
+  #answer details pre { white-space: pre-wrap; font: inherit; color: var(--muted); margin: 4px 0 8px 18px; }
+  #answer .warn { color: var(--bad); }
   ul.recs { padding-left: 20px; }
   @media (max-width: 640px) { .seg { grid-template-columns: 1fr; gap: 4px; } .doubts { grid-column: auto; margin-top: 0; } }
 </style>
@@ -104,6 +113,16 @@
           <tbody></tbody>
         </table>
       </div>
+    </div>
+
+    <div class="panel">
+      <strong>Ask this recording</strong>
+      <form class="find" id="askform" style="margin-top:8px">
+        <input type="text" id="question" placeholder="What did they decide about the budget?" aria-label="Question about this recording" maxlength="500">
+        <button class="plain" type="submit">Ask</button>
+      </form>
+      <p class="hint" style="margin:6px 0 0">{% if has_openai %}The AI answers from this transcript as last saved, citing the moments it used: click one to listen.{% else %}Shows the passages that match. Add <code>OPENAI_API_KEY</code> for answers.{% endif %}</p>
+      <div id="answer" aria-live="polite"></div>
     </div>
 
     <div class="panel">
@@ -307,6 +326,46 @@ function join(i) {
   renderLines({ row: i - 1, at });
   markDirty();
 }
+
+// Ask this recording
+function playAt(t) { if (data.audio && t != null) { audio.currentTime = t; audio.play(); } }
+function citeButton(src, n) {
+  const timed = !!(src && src.time != null);
+  return el("button", { type: "button", className: "cite", textContent: timed ? `[${n}] ${fmt(src.time)}` : `[${n}]`,
+    title: timed && data.audio ? "Listen from here" : "", disabled: !(timed && data.audio), onclick: () => playAt(src.time) });
+}
+$("#askform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = $("#question").value.trim();
+  const box = $("#answer");
+  if (!question) return;
+  box.replaceChildren(el("p", { className: "hint", textContent: dirty ? "Asking… (about the saved version: save first to include your edits)" : "Asking…" }));
+  try {
+    const res = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, recording: NAME }) });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || res.statusText);
+    const byN = Object.fromEntries(out.sources.map((src) => [src.n, src]));
+    const parts = [];
+    if (out.error) parts.push(el("p", { className: "warn", textContent: `The AI failed (${out.error}); showing matches only.` }));
+    if (out.answer) {
+      const reply = el("p", { className: "reply" });  // [n] becomes a button that plays that passage
+      for (const piece of out.answer.split(/(\[\d+\])/)) {
+        const m = piece.match(/^\[(\d+)\]$/);
+        reply.append(m ? citeButton(byN[m[1]], m[1]) : piece);
+      }
+      parts.push(reply);
+    } else if (!out.sources.length) {
+      parts.push(el("p", { className: "hint", textContent: "Nothing in this transcript matches that." }));
+    }
+    for (const src of out.sources) {
+      const first = src.text.split("\n")[0];
+      parts.push(el("details", {}, el("summary", {}, citeButton(src, src.n), " ", first.length > 90 ? first.slice(0, 90) + "…" : first), el("pre", { textContent: src.text })));
+    }
+    box.replaceChildren(...parts);
+  } catch (err) {
+    box.replaceChildren(el("p", { className: "warn", textContent: err.message }));
+  }
+});
 
 // Find & replace
 const findText = $("#find-text"), replaceText = $("#replace-text"), whole = $("#whole");
