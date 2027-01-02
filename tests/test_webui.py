@@ -60,7 +60,7 @@ def test_upload_runs_pipeline_and_serves_outputs(app):
         "files": (io.BytesIO(b"fake audio"), "clip.mp3"),
         "model": "small", "language": "es", "num_speakers": "2", "speaker_names": "Ana, Luis",
         "analyze": "1", "burn": "1", "preset": "meeting", "action_items": "1", "karaoke": "1", "subtitle_style": "vertical", "translate": "en, pt-BR",
-        "chapters": "1", "minutes": "1", "clips": "2", "clip_vertical": "1",
+        "chapters": "1", "minutes": "1", "audiogram": "all", "audiogram_shape": "vertical", "clips": "2", "clip_vertical": "1",
     }, content_type="multipart/form-data")
     assert r.status_code == 201
     job = wait_for(client, r.get_json()[0]["id"])
@@ -71,7 +71,7 @@ def test_upload_runs_pipeline_and_serves_outputs(app):
     assert (args["model"], args["language"], args["num_speakers"], args["speaker_names"], args["preset"]) == (
         "small", "es", 2, "Ana, Luis", "meeting")
     assert args["action_items"] is True and args["karaoke"] is True
-    assert args["minutes"] is True
+    assert args["minutes"] is True and (args["audiogram"], args["audiogram_shape"]) == ("all", "vertical")
     assert (args["subtitle_style"], args["translate"], args["chapters"], args["clips"], args["clip_vertical"]) == (
         "vertical", "en,pt-BR", True, 2, True)
     assert args["burn"] is False and args["export_only"] is True  # audio upload: nothing to burn
@@ -407,3 +407,10 @@ def test_webhook_when_job_finishes(app, monkeypatch):
     assert done["status"] == "done" and done["recording"] == "clip" and "clip.txt" in done["files"]
     assert done["file_urls"]["clip.txt"].startswith("https://audio.example.com/api/jobs/")
     assert failed["status"] == "failed" and failed["error"] == "login required" and not failed["editor_url"]
+
+
+def test_bad_audiogram_options(app):
+    client, _ = app
+    for form in ({"audiogram": "12:00-13:00"}, {"audiogram": "all", "audiogram_shape": "round"}):
+        r = client.post("/api/jobs", data={"urls": "https://youtu.be/x", **form})
+        assert r.status_code == 400

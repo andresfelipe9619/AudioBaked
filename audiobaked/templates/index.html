@@ -144,6 +144,15 @@
         <label class="check" title="Summary, decisions, action items and talk time in a Word document; best with Analysis and Action items"><input type="checkbox" name="minutes" value="1"> Minutes (Word .docx)</label>
         <label class="check"><input type="checkbox" name="chapters" value="1" {% if not has_openai %}disabled{% endif %}> YouTube chapters</label>
         <label class="check" title="Cut the best moments of a video into clips; 9:16 crops them for reels"><input type="number" name="clips" min="0" max="10" value="0" style="width:4.2em" {% if not has_openai %}disabled{% endif %}> highlight clips <input type="checkbox" name="clip_vertical" value="1" {% if not has_openai %}disabled{% endif %}> 9:16</label>
+        <label class="check" style="flex-wrap: wrap" title="A captioned waveform video, for audio without video">Audiogram
+          <select name="audiogram" aria-label="Audiogram" style="width:auto; flex: 1 1 8em">
+            <option value="">none</option>
+            <option value="best" {% if not has_openai %}disabled{% endif %}>best moments</option>
+            <option value="all">whole recording</option>
+          </select>
+          <select name="audiogram_shape" aria-label="Audiogram shape" style="width:auto; flex: 1 1 6em">
+            <option value="square">square</option><option value="vertical">9:16</option><option value="wide">16:9</option>
+          </select></label>
       </fieldset>
     </div>
     <div class="actions"><button class="primary" id="start" type="submit">Bake it</button></div>
@@ -263,7 +272,7 @@ function metaText(job, opts) { return [opts, elapsed(job)].filter(Boolean).join(
 
 function renderJob(job) {
   const opts = [job.options.model, job.options.language || "auto", job.options.num_speakers && `${job.options.num_speakers} speakers`, job.options.speaker_names, job.options.guess_speaker_names && "guess names", job.options.analyze && `analysis${job.options.preset ? ` (${job.options.preset})` : ""}`, job.options.action_items && "action items", job.options.clean_audio && "clean audio", job.options.burn && "burn", job.options.karaoke && "karaoke", job.options.subtitle_style && job.options.subtitle_style !== "default" && job.options.subtitle_style + " style",
-        job.options.translate && "→ " + job.options.translate, job.options.chapters && "chapters", job.options.minutes && "minutes", job.options.clips && job.options.clips + " clip(s)", job.options.force && "redo"].filter(Boolean).join(" · ");
+        job.options.translate && "→ " + job.options.translate, job.options.chapters && "chapters", job.options.minutes && "minutes", job.options.audiogram && "audiogram", job.options.clips && job.options.clips + " clip(s)", job.options.force && "redo"].filter(Boolean).join(" · ");
   const finished = ["done", "failed", "interrupted", "cancelled"].includes(job.status);
   const stopping = job.status === "running" && job.cancel_requested;
   const head = el("div", { className: "job-head" },
