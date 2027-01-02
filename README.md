@@ -789,10 +789,9 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 
 ### ⏭️ Next up
 
-_Empty for now: all three are done. Pick any item below, or choose a new Next up._
-
-### 🗣️ Speakers
-- [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
+1. [ ] **Meeting minutes as DOCX:** `--minutes` turns the analysis, action items and speaker stats into a Word document you can send (title, date, attendees, summary, decisions, an action-item table, talk time). Also a download button in the web UI.
+2. [ ] **Audiograms:** `--audiogram` makes a captioned waveform video from an audio-only recording or a clip (square or 9:16), for sharing podcast moments where there is no video.
+3. [ ] **Voice library:** remember the voices you've named (pyannote embeddings, kept in `voices.json` on your machine) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`), with a confidence cut-off and the editor to correct mistakes.
 
 ### 🎙️ Transcription
 - [ ] **Mixed languages:** better handling of recordings that switch between Spanish and English mid-conversation.
@@ -800,9 +799,8 @@ _Empty for now: all three are done. Pick any item below, or choose a new Next up
 - [ ] **Faster CPU path:** an option to use `faster-whisper`/`whisper.cpp` directly on machines without a GPU.
 
 ### 📤 Exports & sharing
-- [ ] **Meeting minutes as DOCX/PDF:** summary, decisions and action items in a document you can send.
+- [ ] **Minutes as PDF:** the same document as the DOCX minutes, as a PDF.
 - [ ] **Send results by email:** the minutes or analysis by email when a job finishes.
-- [ ] **Audiograms:** a waveform video with captions for podcast clips without video.
 - [ ] **Notion / Google Docs export** of transcripts and analyses.
 
 ### 🔎 Ask your recordings
