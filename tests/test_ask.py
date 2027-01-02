@@ -67,3 +67,29 @@ def test_ask_without_ai(tmp_path):
     recording(tmp_path, "call", ["the budget is ten thousand"])
     result = ask.ask("budget", str(tmp_path))
     assert result["answer"] is None and result["sources"][0]["recording"] == "call"
+
+
+def _client(reply, calls):
+    def create(model, messages):
+        calls.append(messages)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply))])
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+def test_one_recording_is_read_whole(tmp_path, monkeypatch):
+    lines = [f"line number {i} about topic {i}" + " filler" * 100 for i in range(6)]
+    recording(tmp_path, "call", lines, speakers={"SPEAKER_00": "Ana"})
+    recording(tmp_path, "other", ["unrelated"])
+    calls = []
+    result = ask.ask("What did Ana say?", str(tmp_path), _client("She listed topics [2][5].", calls), "m", recording="call")
+    assert result["whole"] and len(calls) == 1  # no keyword expansion: everything is sent
+    assert result["sources"] == ask.passages(ask.find_recordings(str(tmp_path))[:1], ask.WHOLE_PASSAGE_CHARS, overlap=False)
+    assert len(result["sources"]) == 6  # one long line each: no overlap, nothing sent twice
+    prompt = calls[0][1]["content"]
+    assert all(f"line number {i}" in prompt for i in range(6)) and "unrelated" not in prompt
+    assert ask.cited_numbers(result["answer"]) == {2, 5}
+
+    monkeypatch.setattr(ask, "WHOLE_CHARS", 100)  # too long: back to searching
+    calls.clear()
+    result = ask.ask("topic 3", str(tmp_path), _client('{"keywords": []}', calls), "m", recording="call")
+    assert not result["whole"] and len(calls) == 2

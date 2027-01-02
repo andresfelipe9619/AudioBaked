@@ -579,6 +579,7 @@ Then open [http://127.0.0.1:7860](http://127.0.0.1:7860).
   - Fix a line's text, pick its speaker, or clear it to delete it. Name the speakers at the top. *Save* (or Ctrl/⌘+S) rewrites `<name>.txt`, `.srt`, `.vtt` (and the karaoke `.ass`), `_segments.json` and `speakers.json`. Subtitles keep the line length of the first run.
   - An edited line keeps its start and end, but its words are spread evenly over it, so karaoke timing for that line is approximate.
   - **Split and join:** *Enter* (or ✂) splits a line at the cursor, for example where a second speaker starts; pick the new line's speaker. *Backspace* at the start of a line (or ⤒) joins it to the line above. A split is cut at the word timings, so both halves stay in sync as long as the number of words is the same. A line you have just split can only be joined back to its other half until you save.
+  - **Ask this recording:** a question box that answers from this transcript as last saved. Each citation (*[3] 0:52*) plays that line. Without `OPENAI_API_KEY` it lists the matching passages. It works like `ask.py --recording`.
   - **Talk time:** under the speaker names, a table of each person's share, time, turns and longest turn (click it to play that turn), as last saved. Saving updates it and `<name>_speakers.csv`.
   - **Hard-to-hear words:** words WhisperX aligned with a low score are listed under their line (⚠ *hard to hear*). Click one to play from just before it; *⚠ N doubtful words · Next* jumps to the next such line. *Flag below* sets the score cut-off (default 0.5, or `AUDIOBAKED_DOUBT_SCORE`). A line's flags go away once you edit its words. They need a `_segments.json` with word scores, so transcripts made before word timings were saved, or with mlx without word timestamps, have none.
   - **Find & replace:** replace a misheard word or name in every line (whole words, any case). Tick *Remember in transcript_fixes.json* to add it to the fixes `clean_transcripts.py` applies, so future transcripts get it too. The file is the server's `transcript_fixes.json` (`AUDIOBAKED_FIXES_FILE` to change).
@@ -664,12 +665,14 @@ python ask.py "pricing" --search-only                              # matching pa
 | Flag               | Description                                                     | Default  |
 |--------------------|-----------------------------------------------------------------|----------|
 | `--output-dir`     | Folder with your AudioBaked outputs.                            | `output` |
-| `--recording`      | Only search this recording (its folder name).                   | all      |
+| `--recording`      | Only this recording (its folder name). With the AI, a recording up to about 60,000 characters (roughly an hour) is read whole, not searched. | all |
 | `--top`            | How many passages to retrieve and give the AI.                  | `8`      |
 | `--search-only`    | Print the matching passages without calling the AI.             | Off      |
 | `--analysis-model` | Model for the answer.                                           | `o4-mini` |
 
 It reads each `<name>/<name>.txt` (with timestamps and speaker names when `<name>_segments.json` and `speakers.json` are there). Without `OPENAI_API_KEY`, it prints the matching passages. Search is keyword-based: when a search-only query finds nothing, try the words people would have said.
+
+With `--recording` and the AI, a recording that fits is sent whole, one numbered line per passage. So questions that don't share words with the answer ("what did Ana think?", "summarize the disagreements") still work, and each citation points at one line. Only the cited lines are listed. Longer recordings are searched as usual.
 
 ---
 
@@ -756,8 +759,7 @@ AudioBaked/
 Ideas to build one at a time. Tick an item when its PR merges. **Next up** is the suggested order; everything else can be picked in any order.
 
 ### ⏭️ Next up
-1. [ ] **Ask one recording:** an *Ask* box in the editor, with answers whose sources jump to the right moment in the audio.
-2. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
+1. [ ] **Notify when a job finishes:** a webhook (Slack-compatible) with the recording, its status and links, from the web UI and `--watch`.
 
 ### 🗣️ Speakers
 - [ ] **Voice library:** remember the voices you've named (pyannote embeddings) and label them automatically in new recordings ("Ana" instead of `SPEAKER_00`).
@@ -821,6 +823,7 @@ Ideas to build one at a time. Tick an item when its PR merges. **Next up** is th
 - [x] Step progress bar in the web UI.
 - [x] Access token for the web UI (`AUDIOBAKED_TOKEN`).
 - [x] Speaker stats (`<name>_speakers.csv`, analysis, editor).
+- [x] Ask one recording: whole-recording answers, and an *Ask* box in the editor that plays each citation.
 
 </details>
 

@@ -351,7 +351,7 @@ $("#askform").addEventListener("submit", async (e) => {
     if (data.error) parts.push(el("p", { className: "warn", textContent: `The AI failed (${data.error}); showing matches only.` }));
     if (data.answer) parts.push(el("pre", { textContent: data.answer }));
     data.sources.forEach((s, i) => {
-      const details = el("details", {}, el("summary", { textContent: `[${i + 1}] ${s.label}${s.title ? " — " + s.title : ""}` }), el("pre", { textContent: s.text }));
+      const details = el("details", {}, el("summary", { textContent: `[${s.n || i + 1}] ${s.label}${s.title ? " — " + s.title : ""}` }), el("pre", { textContent: s.text }));
       parts.push(details);
     });
     box.replaceChildren(...parts);
